@@ -6,7 +6,7 @@
 
 Clibo is a native local clipboard manager built with Rust and egui. It is designed for a fast, lightweight, privacy-focused clipboard history experience on Windows.
 
-Current version: **0.6.0 native preview**.
+Current version: **0.6.1 native preview**.
 
 ## Features
 
@@ -40,7 +40,7 @@ The clipboard panel, JSON workspace, launcher, calculator, timestamp converter, 
 
 ## Download
 
-Windows x64 users can download the [Clibo 0.6.0](https://github.com/wushuang3625/clibo/releases/tag/v0.6.0) portable release. Extract the archive and run Clibo.exe; Node, WebView, and other runtimes are not required.
+Windows x64 users can download the [Clibo 0.6.1](https://github.com/wushuang3625/clibo/releases/tag/v0.6.1) portable release. Extract the archive and run Clibo.exe; Node, WebView, and other runtimes are not required.
 
 ## Quick start
 

@@ -6,7 +6,7 @@
 
 Clibo 是一款基于 Rust + egui 构建的原生本地剪贴板管理工具，面向 Windows 提供快捷、轻量且注重隐私的剪贴板历史管理体验。
 
-当前版本：**0.6.0 原生预览版**。
+当前版本：**0.6.1 原生预览版**。
 
 ## 功能
 
@@ -40,7 +40,7 @@ Clibo 是一款基于 Rust + egui 构建的原生本地剪贴板管理工具，�
 
 ## 下载
 
-Windows x64 用户可以直接下载 [Clibo 0.6.0](https://github.com/wushuang3625/clibo/releases/tag/v0.6.0) 便携版。解压后运行 Clibo.exe，不需要 Node、WebView 或其他运行时。
+Windows x64 用户可以直接下载 [Clibo 0.6.1](https://github.com/wushuang3625/clibo/releases/tag/v0.6.1) 便携版。解压后运行 Clibo.exe，不需要 Node、WebView 或其他运行时。
 
 ## 快速使用
 

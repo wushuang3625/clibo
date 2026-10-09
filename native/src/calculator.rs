@@ -42,27 +42,7 @@ pub fn expression_query(query: &str) -> Option<&str> {
 }
 
 pub fn evaluate(input: &str) -> Result<Answer, CalcError> {
-    let chars: Vec<char> = input
-        .chars()
-        .map(|c| match c {
-            '０'..='９' => char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap(),
-            '＋' => '+',
-            '−' | '－' => '-',
-            '×' | '＊' => '*',
-            '÷' | '／' => '/',
-            '（' => '(',
-            '）' => ')',
-            '％' => '%',
-            '．' => '.',
-            other => other,
-        })
-        .collect();
-    let mut p = Parser {
-        chars,
-        at: 0,
-        depth: 0,
-        approximate: false,
-    };
+    let mut p = Parser::new(input);
     if p.chars.len() > 4096 {
         return Err(p.error("算式最多 4096 个字符", false));
     }
@@ -74,7 +54,7 @@ pub fn evaluate(input: &str) -> Result<Answer, CalcError> {
     if p.at != p.chars.len() {
         let message = match p.chars[p.at] {
             '(' => "括号前请加乘号".into(),
-            ',' | '，' => "请移除数字中的逗号".into(),
+            ',' => "千分位分隔符只能用于数字的整数部分".into(),
             ')' => "多了一个右括号".into(),
             '=' | '＝' => "不支持比较运算".into(),
             c => format!("不支持“{c}”，请检查算式"),
@@ -87,6 +67,18 @@ pub fn evaluate(input: &str) -> Result<Answer, CalcError> {
     })
 }
 
+/// Recognize a single signed number using the same rules as expression literals.
+pub fn is_number(input: &str) -> bool {
+    let mut p = Parser::new(input.trim());
+    if p.chars.is_empty() || p.chars.len() > 4096 {
+        return false;
+    }
+    if matches!(p.chars.first(), Some('+' | '-')) {
+        p.at += 1;
+    }
+    p.number().is_ok() && p.at == p.chars.len()
+}
+
 struct Parser {
     chars: Vec<char>,
     at: usize,
@@ -94,6 +86,30 @@ struct Parser {
     approximate: bool,
 }
 impl Parser {
+    fn new(input: &str) -> Self {
+        let chars = input
+            .chars()
+            .map(|c| match c {
+                '０'..='９' => char::from_u32(c as u32 - '０' as u32 + '0' as u32).unwrap(),
+                '＋' => '+',
+                '−' | '－' => '-',
+                '×' | '＊' => '*',
+                '÷' | '／' => '/',
+                '（' => '(',
+                '）' => ')',
+                '％' => '%',
+                '．' => '.',
+                '，' => ',',
+                other => other,
+            })
+            .collect();
+        Self {
+            chars,
+            at: 0,
+            depth: 0,
+            approximate: false,
+        }
+    }
     fn error(&self, message: &str, incomplete: bool) -> CalcError {
         CalcError {
             message: message.into(),
@@ -205,16 +221,33 @@ impl Parser {
             return Ok(value);
         }
         self.space();
+        self.number()
+    }
+    fn number(&mut self) -> Result<Decimal, CalcError> {
         let start = self.at;
         while self
             .chars
             .get(self.at)
-            .is_some_and(|c| c.is_ascii_digit() || *c == '.')
+            .is_some_and(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
         {
             self.at += 1;
         }
         if start == self.at {
             return Err(self.error("请输入数字或括号", self.at == self.chars.len()));
+        }
+        let mantissa: String = self.chars[start..self.at].iter().collect();
+        if mantissa.contains(',') {
+            let (integer, fraction) = mantissa.split_once('.').unwrap_or((&mantissa, ""));
+            let mut groups = integer.split(',');
+            let first = groups.next().unwrap();
+            if first.is_empty()
+                || first.len() > 3
+                || !first.bytes().all(|b| b.is_ascii_digit())
+                || groups.any(|g| g.len() != 3 || !g.bytes().all(|b| b.is_ascii_digit()))
+                || fraction.contains(',')
+            {
+                return Err(self.error("千分位格式有误，整数部分请按每三位分组", false));
+            }
         }
         if self
             .chars
@@ -237,7 +270,10 @@ impl Parser {
                 return Err(self.error("请补全科学计数法指数", self.at == self.chars.len()));
             }
         }
-        let token: String = self.chars[start..self.at].iter().collect();
+        let token: String = self.chars[start..self.at]
+            .iter()
+            .filter(|c| **c != ',')
+            .collect();
         let parsed = if token.contains(['e', 'E']) {
             Decimal::from_scientific(&token)
         } else {
@@ -349,11 +385,74 @@ mod tests {
         assert!(!evaluate("1/8").unwrap().approximate);
     }
     #[test]
+    fn scientific_and_grouped_numbers() {
+        for (text, expected) in [
+            ("8,007.00", "8007"),
+            ("1,234,567.89", "1234567.89"),
+            (" -8,007.00 ", "-8007"),
+            ("+1,000", "1000"),
+            ("1.2e3", "1200"),
+            ("1.2E+3", "1200"),
+            ("1.2E-3", "0.0012"),
+            ("8,007e2", "800700"),
+            ("-1,234.5e-2", "-12.345"),
+            ("８，００７．００", "8007"),
+        ] {
+            assert!(is_number(text), "{text}");
+            let answer = evaluate(text).unwrap();
+            assert_eq!(answer.full(), expected, "{text}");
+            assert!(!answer.approximate, "{text}");
+        }
+        for (expression, expected) in [
+            ("8,007.00+1.2e3", "9207"),
+            ("(1,000-2.5e2)/1.5E+1", "50"),
+            ("1,000*10%", "100"),
+        ] {
+            assert!(!is_number(expression), "{expression}");
+            assert_eq!(
+                evaluate(expression).unwrap().full(),
+                expected,
+                "{expression}"
+            );
+        }
+    }
+    #[test]
+    fn rejects_malformed_number_formats() {
+        for text in [
+            "8,07",
+            "1234,567",
+            "1,23,456",
+            ",123",
+            "1,",
+            "1,,000",
+            "1,000.0,1",
+            "1.000,00",
+            "1e3,000",
+            "1,000e",
+            "1,000e+",
+            "1,000e-",
+            "1,000e1.5",
+            "1,000..0",
+            "1 000",
+            "--1",
+            "",
+            "1e100",
+            "999,999,999,999,999,999,999,999,999,999",
+        ] {
+            assert!(!is_number(text), "{text}");
+        }
+        for text in ["8,07", "1234,567", "1,000.0,1", "1e3,000", "1,000..0"] {
+            assert!(evaluate(text).is_err(), "{text}");
+        }
+        for text in ["1e", "1e+", "1e-", "1,000e", "1,000e+", "1,000e-"] {
+            assert!(evaluate(text).unwrap_err().incomplete, "{text}");
+        }
+    }
+    #[test]
     fn rejects_invalid_and_bounded_inputs() {
         for expression in [
             "1/0",
             "2(3+4)",
-            "1,000",
             "1\n+2",
             "1=2",
             "3..4",

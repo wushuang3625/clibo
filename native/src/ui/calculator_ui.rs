@@ -1,12 +1,9 @@
 use super::*;
 use crate::calculator::Answer;
-use rust_decimal::Decimal;
 use std::time::{Duration, Instant};
 
 fn is_numeric_clipboard_item(text: &str) -> bool {
-    let text = text.trim();
-    !text.is_empty()
-        && (Decimal::from_str_exact(text).is_ok() || Decimal::from_scientific(text).is_ok())
+    crate::calculator::is_number(text)
 }
 
 #[cfg(test)]
@@ -15,10 +12,12 @@ mod clipboard_filter_tests {
 
     #[test]
     fn keeps_only_numeric_clipboard_text() {
-        for text in ["42", " -3.14 ", "1e6"] {
+        for text in ["42", " -3.14 ", "1e6", "1.2E-3", "8,007.00", "-1,234.5e+2"] {
             assert!(is_numeric_clipboard_item(text), "{text}");
         }
-        for text in ["", "1+2", "10%", "abc", "12 34"] {
+        for text in [
+            "", "1+2", "10%", "abc", "12 34", "8,07", "1e", "1e+", "1e3,000",
+        ] {
             assert!(!is_numeric_clipboard_item(text), "{text}");
         }
     }

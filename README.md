@@ -112,13 +112,17 @@ cargo build --release --locked --manifest-path native/Cargo.toml
 cargo run --manifest-path native/Cargo.toml
 ~~~
 
-构建并导出便携版文件：
+### 打包 Windows 便携版
+
+打包需要 Rust 1.95.0、Visual Studio C++ Build Tools 和 Node.js（含 npm）。在项目根目录执行：
 
 ~~~powershell
 npm run native:build
 ~~~
 
-Windows 导出到 output/native/：
+该命令先执行 `cargo build --release --locked --manifest-path native/Cargo.toml`，再运行 `scripts/export-native.mjs`，将编译生成的 `native/target/release/clibo-native.exe` 导出为 `output/native/Clibo.exe`，并校验复制前后的 SHA256。
+
+导出文件位于 `output/native/`：
 
 ~~~text
 Clibo.exe
@@ -126,7 +130,15 @@ Clibo.exe
 SHA256.txt
 ~~~
 
-Node 仅用于导出文件，运行 Clibo 不需要 Node。
+`npm run native:build` 生成便携版文件目录。需要分发 ZIP 压缩包时，继续在项目根目录执行：
+
+~~~powershell
+Compress-Archive -Path output/native/* -DestinationPath output/Clibo-windows-x64.zip -Force
+~~~
+
+生成的压缩包为 `output/Clibo-windows-x64.zip`；`-Force` 会覆盖同名压缩包。用户解压后直接运行 `Clibo.exe`，无需安装。Node 仅用于导出文件，运行 Clibo 不需要 Node。
+
+修改源码后，需要重新执行 `npm run native:build` 才能更新便携版程序；如果还需要 ZIP，也要重新执行压缩命令。
 
 ## 发布
 

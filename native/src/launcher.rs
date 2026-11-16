@@ -129,9 +129,6 @@ pub fn is_app_reference(target: &str) -> bool {
         })
 }
 
-pub fn launch(entry: &Entry) -> Result<(), String> {
-    launch_as(entry, false)
-}
 pub fn launch_as(entry: &Entry, admin: bool) -> Result<(), String> {
     entry.validate()?;
     #[cfg(windows)]

@@ -233,6 +233,20 @@ impl App {
         self.json.history_open = false;
     }
 
+    pub(super) fn open_clipboard_json(&mut self) {
+        let source = self.backend.store.lock().unwrap().secret(&self.selected);
+        match source {
+            Ok(secret) => {
+                self.json.query.clear();
+                self.json.find_open = false;
+                self.load_json_source(secret.text.unwrap_or_default());
+                self.remember_json_history();
+                self.json.active = true;
+            }
+            Err(error) => self.backend.report(Err(error)),
+        }
+    }
+
     fn history_tab_button(
         ui: &mut egui::Ui,
         p: &Palette,
@@ -640,22 +654,34 @@ impl App {
             .frame(
                 egui::Frame::NONE
                     .fill(Color32::TRANSPARENT)
-                    .inner_margin(egui::Margin::symmetric(20, 14)),
+                    .inner_margin(egui::Margin::symmetric(16, 10)),
             )
             .show(ctx, |ui| {
-                ui.spacing_mut().button_padding = Vec2::new(12., 7.);
+                ui.spacing_mut().item_spacing = Vec2::new(8., 5.);
                 ui.horizontal(|ui| {
-                    if ui.button("←").clicked() {
+                    if icon_button(ui, &p, "back", false, "返回剪贴板").clicked() {
                         self.remember_json_history();
                         self.json.active = false;
                         self.focus_search = true;
                         self.dirty = true;
                     }
-                    ui.separator();
-                    ui.label(mono("{ }").size(30.).color(p.accent));
-                    ui.label(RichText::new("JSON 工作页").size(26.).strong());
+                    ui.add_space(3.);
+                    ui.label(mono("{ }").size(21.).strong().color(p.accent));
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new("JSON 工作页")
+                                .size(19.)
+                                .strong()
+                                .color(p.text),
+                        );
+                        ui.label(
+                            RichText::new("整理复制内容，快速找到嵌套字段")
+                                .size(11.)
+                                .color(p.text_dim),
+                        );
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("－").on_hover_text("最小化").clicked() {
+                        if icon_button(ui, &p, "minimize", false, "最小化").clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                         }
                         let response =
@@ -665,15 +691,9 @@ impl App {
                         }
                     });
                 });
-                ui.add_space(4.);
-                ui.label(
-                    RichText::new("整理复制内容，快速找到嵌套字段")
-                        .size(15.)
-                        .color(p.text_dim),
-                );
-                ui.add_space(10.);
+                ui.add_space(9.);
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("格式化").clicked() {
+                    if primary(ui, &p, "格式化").clicked() {
                         self.json.parse();
                         if self.json.value.is_some() {
                             // Format the outer literal while retaining string-valued JSON.
@@ -683,28 +703,32 @@ impl App {
                             self.remember_json_history();
                         }
                     }
-                    if ui.button("历史记录").clicked() {
+                    if pill(ui, &p, "历史记录", false).clicked() {
                         self.open_json_history();
                     }
-                    if ui
-                        .add_enabled(
-                            self.json.value.is_some(),
-                            egui::Button::new("▣  复制格式化结果"),
-                        )
-                        .clicked()
-                    {
+                    let copy_formatted = ui.add_enabled(
+                        self.json.value.is_some(),
+                        egui::Button::new(mono("复制格式化").size(11.5))
+                            .fill(p.input)
+                            .stroke(egui::Stroke::new(1., p.border))
+                            .corner_radius(CornerRadius::same(11))
+                            .min_size(Vec2::new(0., 24.)),
+                    );
+                    if copy_formatted.clicked() {
                         self.copy_json_text(&self.json.formatted.clone());
                     }
-                    if ui
-                        .add_enabled(
-                            self.json.value.is_some(),
-                            egui::Button::new("▣  复制压缩结果"),
-                        )
-                        .clicked()
-                    {
+                    let copy_compact = ui.add_enabled(
+                        self.json.value.is_some(),
+                        egui::Button::new(mono("复制压缩").size(11.5))
+                            .fill(p.input)
+                            .stroke(egui::Stroke::new(1., p.border))
+                            .corner_radius(CornerRadius::same(11))
+                            .min_size(Vec2::new(0., 24.)),
+                    );
+                    if copy_compact.clicked() {
                         self.copy_json_text(&self.json.value.as_ref().unwrap().to_string());
                     }
-                    if ui.button("清空").clicked() {
+                    if pill(ui, &p, "清空", false).clicked() {
                         self.remember_json_history();
                         self.json = JsonPage {
                             active: true,
@@ -726,7 +750,7 @@ impl App {
                                 "已展开 {} 处 · 复制结果使用展开结构",
                                 self.json.expanded
                             ))
-                            .small()
+                            .size(10.5)
                             .color(p.text_dim),
                         );
                     }
@@ -793,7 +817,7 @@ impl App {
             .frame(
                 egui::Frame::NONE
                     .fill(Color32::TRANSPARENT)
-                    .inner_margin(egui::Margin::symmetric(20, 10)),
+                    .inner_margin(egui::Margin::symmetric(16, 8)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -811,43 +835,56 @@ impl App {
                         },
                     );
                     ui.separator();
-                    ui.label(format!(
-                        "字段：{}",
-                        self.json
-                            .value
-                            .as_ref()
-                            .map(super::json_view::field_count)
-                            .unwrap_or(0)
-                    ));
+                    ui.label(
+                        mono(format!(
+                            "字段 {}",
+                            self.json
+                                .value
+                                .as_ref()
+                                .map(super::json_view::field_count)
+                                .unwrap_or(0)
+                        ))
+                        .size(10.5)
+                        .color(p.text_dim),
+                    );
                     ui.separator();
-                    ui.label(format!(
-                        "大小：{:.1} KB",
-                        self.json.source.len() as f64 / 1024.
-                    ));
+                    ui.label(
+                        mono(format!(
+                            "大小 {:.1} KB",
+                            self.json.source.len() as f64 / 1024.
+                        ))
+                        .size(10.5)
+                        .color(p.text_dim),
+                    );
                     ui.separator();
-                    ui.label(format!("耗时：{:.1} ms", self.json.elapsed_ms));
+                    ui.label(
+                        mono(format!("耗时 {:.1} ms", self.json.elapsed_ms))
+                            .size(10.5)
+                            .color(p.text_dim),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label("UTF-8");
+                        ui.label(mono("UTF-8").size(10.5).color(p.text_dim));
                     });
                 });
             });
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::TRANSPARENT).inner_margin(12)).show(ctx, |ui| {
             let height = ui.available_height();
-            ui.spacing_mut().item_spacing.x = 12.;
+            ui.spacing_mut().item_spacing = Vec2::new(10., 6.);
             ui.columns(2, |columns| {
-                let card = || egui::Frame::NONE.fill(p.card).stroke(egui::Stroke::new(1., p.border)).corner_radius(8).inner_margin(12);
+                let card = || egui::Frame::NONE.fill(p.card).stroke(egui::Stroke::new(1., p.border)).corner_radius(6).inner_margin(10);
                 card().show(&mut columns[0], |ui| {
                     ui.set_min_height((height - 26.).max(100.));
                     ui.set_max_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("01  原文").size(19.).strong().color(p.accent));
+                        ui.label(mono("01").size(12.).strong().color(p.accent));
+                        ui.label(RichText::new("原文").size(16.).strong().color(p.text));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(if self.json.compatible { "兼容字典" } else { "JSON" }).color(p.text_dim));
+                            ui.label(mono(if self.json.compatible { "兼容字典" } else { "JSON" }).size(10.5).color(p.text_dim));
                         });
                     });
-                    ui.label(RichText::new("粘贴 JSON，编辑后自动校验").color(p.text_dim));
+                    ui.label(RichText::new("粘贴 JSON，编辑后自动校验").size(11.).color(p.text_dim));
                     ui.add_space(8.);
-                    egui::Frame::NONE.fill(p.input).stroke(egui::Stroke::new(1., p.hairline)).inner_margin(8).show(ui, |ui| {
+                    egui::Frame::NONE.fill(p.input).stroke(egui::Stroke::new(1., p.hairline)).corner_radius(5).inner_margin(6).show(ui, |ui| {
                         egui::ScrollArea::both().id_salt("json-source-scroll").auto_shrink([false, false]).max_height((height - 100.).max(60.)).show(ui, |ui| {
                             ui.horizontal_top(|ui| {
                                 let count = self.json.source.split('\n').count();
@@ -870,22 +907,23 @@ impl App {
                 card().show(&mut columns[1], |ui| {
                     ui.set_min_height((height - 26.).max(100.));
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("02  格式化 / 字段检索").size(19.).strong().color(p.accent));
+                        ui.label(mono("02").size(12.).strong().color(p.accent));
+                        ui.label(RichText::new("格式化 / 字段检索").size(16.).strong().color(p.text));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("收起全部").clicked() { self.json.all_closed = true; self.json.collapsed.clear(); }
-                            if ui.small_button("展开全部").clicked() { self.json.all_closed = false; self.json.collapsed.clear(); }
+                            if pill(ui, &p, "收起全部", false).clicked() { self.json.all_closed = true; self.json.collapsed.clear(); }
+                            if pill(ui, &p, "展开全部", false).clicked() { self.json.all_closed = false; self.json.collapsed.clear(); }
                         });
                     });
                     ui.add_space(5.);
-                    ui.add(egui::TextEdit::singleline(&mut self.json.query).hint_text("搜索字段名，忽略大小写").desired_width(f32::INFINITY));
+                    ui.add(egui::TextEdit::singleline(&mut self.json.query).font(egui::TextStyle::Body).hint_text("搜索字段名，忽略大小写").desired_width(f32::INFINITY));
                     ui.add_space(4.);
                     if !self.json.error.is_empty() { ui.colored_label(p.error, &self.json.error); }
                     else if let Some(value) = &self.json.value {
                         let searching = !self.json.query.trim().is_empty() && !self.json.find_open;
                         let mut matches = Vec::new();
                         if searching { fields(value, "$", &self.json.query.trim().to_lowercase(), &mut matches); }
-                        ui.label(RichText::new(if searching { format!("找到 {} 个字段", matches.len()) } else { format!("●  校验通过 · {} 行", self.json.formatted.lines().count()) }).color(p.text_dim));
-                        egui::Frame::NONE.fill(p.input).stroke(egui::Stroke::new(1., p.hairline)).corner_radius(6).inner_margin(8).show(ui, |ui| {
+                        ui.label(RichText::new(if searching { format!("找到 {} 个字段", matches.len()) } else { format!("●  校验通过 · {} 行", self.json.formatted.lines().count()) }).size(11.).color(p.text_dim));
+                        egui::Frame::NONE.fill(p.input).stroke(egui::Stroke::new(1., p.hairline)).corner_radius(5).inner_margin(6).show(ui, |ui| {
                             egui::ScrollArea::both().id_salt("json-tree-scroll").auto_shrink([false, false]).max_height((height - 142.).max(60.)).show(ui, |ui| {
                                 if self.json.find_open {
                                     let matches = super::json_view::find_matches(&self.json.formatted, &self.json.find_text);
@@ -922,8 +960,8 @@ impl App {
                         });
                     } else {
                         ui.add_space(40.);
-                        ui.label(RichText::new("让杂乱的数据变得清晰").size(18.).color(p.text_dim));
-                        ui.label("粘贴内容后，在这里展开结构、搜索字段。");
+                        ui.label(RichText::new("让杂乱的数据变得清晰").size(16.).color(p.text_dim));
+                        ui.label(RichText::new("粘贴内容后，在这里展开结构、搜索字段。").size(11.).color(p.text_dim));
                     }
                 });
             });

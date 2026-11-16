@@ -42,6 +42,7 @@ mod timestamp_ui;
 
 const ROW_HEIGHT: f32 = 64.;
 const ROW_STEP: f32 = ROW_HEIGHT + 8.;
+const HISTORY_INSET: f32 = 12.;
 /// Bounded row-thumbnail texture cache (24 × ~320×240 ≈ 7 MB of GPU memory).
 const THUMB_CACHE: usize = 24;
 /// Maximum row thumbnail jobs queued per frame; decoding happens off the UI thread.
@@ -271,6 +272,7 @@ pub struct App {
     memberships: Vec<String>,
     preview_id: String,
     preview_text: String,
+    preview_details: bool,
     texture: Option<egui::TextureHandle>,
     enlarged_image: Option<egui::TextureHandle>,
     image_actual_size: bool,
@@ -614,6 +616,7 @@ pub fn run() -> Result<(), String> {
                 memberships: vec![],
                 preview_id: String::new(),
                 preview_text: String::new(),
+                preview_details: false,
                 texture: None,
                 enlarged_image: None,
                 image_actual_size: false,
@@ -938,18 +941,6 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
         lerp(a.a(), b.a()),
     )
 }
-/// Small caps section label with a trailing hairline rule.
-fn section(ui: &mut egui::Ui, p: &Palette, label: &str) {
-    ui.horizontal(|ui| {
-        ui.label(mono(label).size(10.5).color(p.text_dim));
-        let rect = ui.available_rect_before_wrap();
-        ui.painter().hline(
-            egui::Rangef::new(rect.left() + 4., rect.right()),
-            rect.center().y,
-            egui::Stroke::new(1., p.hairline),
-        );
-    });
-}
 /// Pill toggle used for filter chips; active state carries the accent.
 fn pill(ui: &mut egui::Ui, p: &Palette, label: &str, active: bool) -> egui::Response {
     // Exact geometry avoids font metrics and nested layouts changing chip height.
@@ -1028,6 +1019,14 @@ fn icon_button(
         painter.line_segment([c + Vec2::from(a), c + Vec2::from(b)], stroke);
     };
     match icon {
+        "back" => {
+            line([4., 0.], [-4., 0.]);
+            line([-4., 0.], [0., -4.]);
+            line([-4., 0.], [0., 4.]);
+        }
+        "minimize" => {
+            line([-5., 3.], [5., 3.]);
+        }
         "pin" => {
             line([-3., -6.], [3., -6.]);
             line([-2., -6.], [-2., -1.]);
@@ -1075,6 +1074,77 @@ fn icon_button(
         }
     }
     response.on_hover_text(hint)
+}
+/// Queue toggle with a hand-drawn glyph so the action stays visually centered
+/// across the CJK fallback fonts used by the rest of the application.
+fn queue_action(ui: &mut egui::Ui, p: &Palette, queued: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.), egui::Sense::click());
+    let hover = response.hovered();
+    let fill = if queued {
+        p.accent_soft
+    } else if hover {
+        p.card_hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    let stroke = if queued || hover {
+        p.accent
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(8),
+        fill,
+        egui::Stroke::new(1., stroke),
+        egui::StrokeKind::Inside,
+    );
+    let center = rect.center();
+    let line = egui::Stroke::new(
+        1.5,
+        if queued || hover {
+            p.accent
+        } else {
+            p.text_dim
+        },
+    );
+    if queued {
+        ui.painter().line_segment(
+            [center + Vec2::new(-5., 0.), center + Vec2::new(-1., 4.)],
+            line,
+        );
+        ui.painter().line_segment(
+            [center + Vec2::new(-1., 4.), center + Vec2::new(6., -4.)],
+            line,
+        );
+    } else {
+        ui.painter().line_segment(
+            [center + Vec2::new(-5., 0.), center + Vec2::new(5., 0.)],
+            line,
+        );
+        ui.painter().line_segment(
+            [center + Vec2::new(0., -5.), center + Vec2::new(0., 5.)],
+            line,
+        );
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            if queued {
+                "移出排列"
+            } else {
+                "加入排列"
+            },
+        )
+    });
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(if queued {
+            "已加入排列，点击移除"
+        } else {
+            "加入排列粘贴"
+        })
 }
 /// Accent-filled primary action.
 fn primary(ui: &mut egui::Ui, p: &Palette, label: &str) -> egui::Response {
@@ -2027,6 +2097,7 @@ impl App {
             .collect();
         if !self.items.iter().any(|e| e.id == self.selected) {
             self.selected = self.items.first().map(|e| e.id.clone()).unwrap_or_default();
+            self.scroll_selected = !self.selected.is_empty();
         }
         self.revision = revision;
         self.dirty = false;
@@ -2181,6 +2252,7 @@ impl App {
         self.texture = None;
         self.enlarged_image = None;
         self.preview_text.clear();
+        self.preview_details = false;
         self.preview_is_image = false;
         self.transform = "original".into();
         self.preview_id = self.selected.clone();
@@ -2236,11 +2308,13 @@ impl App {
             return;
         }
         if let Some(text) = text {
-            self.preview_text = text.chars().take(32_000).collect();
-            if text.chars().count() > 32_000 {
-                self.preview_text
-                    .push_str("\n\n[预览已截断；复制与粘贴使用完整原文]");
-            }
+            self.set_preview_text(&text);
+        }
+    }
+    fn set_preview_text(&mut self, text: &str) {
+        self.preview_text = text.chars().take(32_000).collect();
+        if self.preview_text.len() < text.len() {
+            self.preview_text.push_str("\n\n[仅显示前 32,000 字符]");
         }
     }
     fn enlarge_image(&mut self, ctx: &egui::Context) {
@@ -2424,19 +2498,14 @@ impl App {
                 }
             });
     }
-    /// 260px 预览抽屉：头部信息 + 内容 + 备注与分组 + 底部动作。
-    fn preview_drawer(&mut self, ui: &mut egui::Ui, height: f32) {
+    fn preview_drawer(&mut self, ui: &mut egui::Ui, width: f32, height: f32) {
         let p = palette(self.dark, self.theme);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(260., height), egui::Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
+        ui.painter().rect_filled(rect, CornerRadius::ZERO, p.card);
         ui.painter().vline(
             rect.left(),
             rect.y_range(),
             egui::Stroke::new(1., p.hairline),
-        );
-        ui.painter().rect_filled(
-            rect.shrink2(Vec2::new(0.5, 0.)),
-            CornerRadius::same(0),
-            p.card,
         );
         let mut drawer = ui.new_child(
             egui::UiBuilder::new()
@@ -2444,37 +2513,80 @@ impl App {
                 .max_rect(rect.shrink2(Vec2::new(1., 0.)))
                 .layout(egui::Layout::top_down(egui::Align::LEFT)),
         );
+        drawer.set_clip_rect(ui.clip_rect().intersect(rect));
         let ui = &mut drawer;
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        // 头部：类型 · 大小 / 来源 · 时间
+        ui.spacing_mut().item_spacing = Vec2::new(6., 0.);
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        let item = self
+            .items
+            .iter()
+            .find(|item| item.id == self.selected)
+            .cloned();
         egui::Frame::default()
             .inner_margin(egui::Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if let Some(item) = self
-                    .items
-                    .iter()
-                    .find(|item| item.id == self.selected)
-                    .cloned()
-                {
+                if let Some(item) = &item {
                     let kind = match item.kind.as_str() {
                         "image" => "图片",
                         "link" => "链接",
                         _ => "纯文本",
                     };
-                    ui.label(
-                        RichText::new(format!("{kind} · {}", byte_label(item.bytes)))
-                            .size(12.)
-                            .strong()
-                            .color(p.text),
-                    );
+                    let is_text = item.kind != "image";
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(kind).size(14.).strong().color(p.text));
+                        ui.label(mono(byte_label(item.bytes)).size(10.5).color(p.text_dim));
+                        if is_text {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("打开 JSON ↗")
+                                                    .size(11.5)
+                                                    .strong()
+                                                    .color(p.accent),
+                                            )
+                                            .fill(p.accent_soft)
+                                            .stroke(egui::Stroke::NONE)
+                                            .corner_radius(6),
+                                        )
+                                        .on_hover_text("在 JSON 工作页中打开完整原文")
+                                        .clicked()
+                                    {
+                                        self.open_clipboard_json();
+                                    }
+                                },
+                            );
+                        }
+                    });
                     let time = time_label(item.copied_at);
                     let sub = if item.source.is_empty() {
                         time
                     } else {
-                        format!("来自 {} · {time}", item.source)
+                        format!("{} · {time}", item.source)
                     };
-                    ui.label(RichText::new(sub).size(10.5).color(p.text_dim));
+                    ui.add(
+                        egui::Label::new(RichText::new(sub).size(11.).color(p.text_dim)).truncate(),
+                    );
+                    ui.add_space(10.);
+                    ui.horizontal(|ui| {
+                        if pill(ui, &p, "内容", !self.preview_details).clicked() {
+                            self.preview_details = false;
+                        }
+                        if pill(ui, &p, "备注与分组", self.preview_details).clicked() {
+                            self.preview_details = true;
+                        }
+                        if is_text && !self.preview_details {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    self.preview_transform(ui);
+                                },
+                            );
+                        }
+                    });
                 } else {
                     ui.label(RichText::new("预览").size(12.).strong().color(p.text));
                     ui.label(
@@ -2489,124 +2601,65 @@ impl App {
             ui.cursor().top(),
             egui::Stroke::new(1., p.hairline),
         );
-        // 内容 + 备注分组（滚动区），底部动作固定。
+        // Only the active tab scrolls. Keep the JSON and clipboard actions visible.
         let footer_h = 42.;
         egui::ScrollArea::vertical()
-            .id_salt("preview-body")
+            .id_salt(("preview-body", &self.selected, self.preview_details))
             .auto_shrink([false, false])
-            .max_height((ui.available_height() - footer_h).max(80.))
+            .max_height((ui.available_height() - footer_h).max(0.))
             .show(ui, |ui| {
-                egui::Frame::default()
-                    .inner_margin(egui::Margin::symmetric(14, 10))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        if let Some(texture) = &self.texture {
-                            if ui
-                                .add(
-                                    egui::Image::new(texture)
-                                        .max_size(Vec2::new(ui.available_width(), 200.))
-                                        .sense(egui::Sense::click())
-                                        .corner_radius(CornerRadius::same(6)),
-                                )
-                                .on_hover_cursor(egui::CursorIcon::ZoomIn)
-                                .on_hover_text("点击放大图片")
-                                .clicked()
-                            {
-                                self.enlarge_image(ui.ctx());
-                            }
-                        } else if self.preview_is_image {
-                            egui::Frame::default()
-                                .fill(p.input)
-                                .stroke(egui::Stroke::new(1., p.hairline))
-                                .corner_radius(CornerRadius::same(6))
-                                .inner_margin(egui::Margin::symmetric(8, 18))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.spinner();
-                                        ui.label(
-                                            RichText::new("正在后台生成图片预览…")
-                                                .size(11.5)
-                                                .color(p.text_dim),
+                ui.spacing_mut().item_spacing = Vec2::new(6., 5.);
+                if !self.preview_details {
+                    egui::Frame::default()
+                        .inner_margin(egui::Margin::symmetric(14, 10))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            if let Some(texture) = &self.texture {
+                                if ui
+                                    .add(
+                                        egui::Image::new(texture)
+                                            .max_size(Vec2::new(ui.available_width(), 200.))
+                                            .sense(egui::Sense::click())
+                                            .corner_radius(CornerRadius::same(6)),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::ZoomIn)
+                                    .on_hover_text("点击放大图片")
+                                    .clicked()
+                                {
+                                    self.enlarge_image(ui.ctx());
+                                }
+                            } else if self.preview_is_image {
+                                egui::Frame::default()
+                                    .fill(p.input)
+                                    .stroke(egui::Stroke::new(1., p.hairline))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(egui::Margin::symmetric(8, 18))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.spinner();
+                                            ui.label(
+                                                RichText::new("正在后台生成图片预览…")
+                                                    .size(11.5)
+                                                    .color(p.text_dim),
+                                            );
+                                        });
+                                    });
+                            } else if !self.selected.is_empty() {
+                                egui::Frame::default()
+                                    .fill(p.input)
+                                    .stroke(egui::Stroke::new(1., p.hairline))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(egui::Margin::symmetric(8, 6))
+                                    .show(ui, |ui| {
+                                        ui.add(
+                                            egui::Label::new(mono(&self.preview_text).size(12.))
+                                                .wrap()
+                                                .selectable(true),
                                         );
                                     });
-                                });
-                        } else if !self.selected.is_empty() {
-                            egui::Frame::default()
-                                .fill(p.input)
-                                .stroke(egui::Stroke::new(1., p.hairline))
-                                .corner_radius(CornerRadius::same(6))
-                                .inner_margin(egui::Margin::symmetric(8, 6))
-                                .show(ui, |ui| {
-                                    ui.add(
-                                        egui::Label::new(mono(&self.preview_text).size(12.))
-                                            .wrap()
-                                            .selectable(true),
-                                    );
-                                });
-                        }
-                        if !self.preview_is_image
-                            && self.texture.is_none()
-                            && !self.selected.is_empty()
-                        {
-                            ui.add_space(6.);
-                            section(ui, &p, "文字处理");
-                            ui.add_space(2.);
-                            if ghost(ui, "在 JSON 工作页中打开 →").clicked() {
-                                let source =
-                                    self.backend.store.lock().unwrap().secret(&self.selected);
-                                match source {
-                                    Ok(secret) => {
-                                        self.json.source = secret.text.unwrap_or_default();
-                                        self.json.parse();
-                                        self.remember_json_history();
-                                        self.json.active = true;
-                                    }
-                                    Err(error) => self.backend.report(Err(error)),
-                                }
                             }
-                            ui.add_space(2.);
-                            let old = self.transform.clone();
-                            ui.horizontal_wrapped(|ui| {
-                                for (id, label) in [
-                                    ("original", "原文"),
-                                    ("trim", "去首尾空白"),
-                                    ("blank-lines", "合并空行"),
-                                    ("upper", "大写"),
-                                    ("lower", "小写"),
-                                ] {
-                                    if pill(ui, &p, label, self.transform == id).clicked() {
-                                        self.transform = id.into();
-                                    }
-                                }
-                            });
-                            if old != self.transform {
-                                let source = self
-                                    .backend
-                                    .store
-                                    .lock()
-                                    .unwrap()
-                                    .secret(&self.selected)
-                                    .ok()
-                                    .and_then(|s| s.text)
-                                    .unwrap_or_default();
-                                match crate::text_tools::transform(&source, &self.transform) {
-                                    Ok(text) => {
-                                        self.preview_text = text.chars().take(32_000).collect()
-                                    }
-                                    Err(e) => {
-                                        self.transform = old;
-                                        self.backend.report(Err(e));
-                                    }
-                                }
-                            }
-                        }
-                    });
-                if !self.selected.is_empty() {
-                    ui.painter().hline(
-                        ui.available_rect_before_wrap().x_range(),
-                        ui.cursor().top(),
-                        egui::Stroke::new(1., p.hairline),
-                    );
+                        });
+                } else if item.is_some() {
                     egui::Frame::default()
                         .inner_margin(egui::Margin::symmetric(14, 10))
                         .show(ui, |ui| {
@@ -2616,6 +2669,7 @@ impl App {
                             ui.add(
                                 egui::TextEdit::multiline(&mut self.note)
                                     .hint_text("备注，不会随内容粘贴")
+                                    .desired_width(f32::INFINITY)
                                     .desired_rows(2)
                                     .char_limit(1000),
                             );
@@ -2641,7 +2695,7 @@ impl App {
                                 .add_sized(
                                     Vec2::new(width, 24.),
                                     egui::Button::new(
-                                        RichText::new("保存备注 / 分组")
+                                        RichText::new("保存备注与分组")
                                             .size(12.)
                                             .strong()
                                             .color(p.on_accent),
@@ -2691,15 +2745,54 @@ impl App {
             .inner_margin(egui::Margin::symmetric(14, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    if primary(ui, &p, "粘贴").clicked() {
-                        self.apply(true, false, false);
-                    }
-                    if pill(ui, &p, "仅复制", false).clicked() {
-                        self.apply(false, false, false);
-                    }
+                ui.add_enabled_ui(item.is_some(), |ui| {
+                    ui.horizontal(|ui| {
+                        if primary(ui, &p, "粘贴").clicked() {
+                            self.apply(true, false, false);
+                        }
+                        if pill(ui, &p, "仅复制", false).clicked() {
+                            self.apply(false, false, false);
+                        }
+                    })
                 });
             });
+    }
+    fn preview_transform(&mut self, ui: &mut egui::Ui) {
+        const TRANSFORMS: [(&str, &str); 5] = [
+            ("original", "原文"),
+            ("trim", "去首尾空白"),
+            ("blank-lines", "合并空行"),
+            ("upper", "大写"),
+            ("lower", "小写"),
+        ];
+        let mut next = None;
+        ui.menu_button("文字处理", |ui| {
+            for (id, label) in TRANSFORMS {
+                if ui.selectable_label(self.transform == id, label).clicked() {
+                    next = Some(id);
+                    ui.close();
+                }
+            }
+        });
+        let Some(next) = next.filter(|next| *next != self.transform) else {
+            return;
+        };
+        let result = self
+            .backend
+            .store
+            .lock()
+            .unwrap()
+            .secret(&self.selected)
+            .and_then(|secret| {
+                crate::text_tools::transform(&secret.text.unwrap_or_default(), next)
+            });
+        match result {
+            Ok(text) => {
+                self.transform = next.into();
+                self.set_preview_text(&text);
+            }
+            Err(error) => self.backend.report(Err(error)),
+        }
     }
     fn open_settings(&mut self, section: SettingsSection) {
         #[cfg(windows)]
@@ -2914,6 +3007,17 @@ fn thumb_placeholder(ui: &mut egui::Ui, p: &Palette) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(48., 36.), egui::Sense::hover());
     ui.painter()
         .rect_filled(rect, CornerRadius::same(4), p.card_hover);
+}
+
+fn history_selection_offset(index: usize, count: usize, offset: f32, viewport_height: f32) -> f32 {
+    let row_top = index as f32 * ROW_STEP;
+    let row_bottom = row_top + ROW_HEIGHT;
+    let content_height = count as f32 * ROW_STEP - (ROW_STEP - ROW_HEIGHT);
+    let max_offset = (content_height - viewport_height).max(0.);
+    offset
+        .max(row_bottom - viewport_height)
+        .min(row_top)
+        .min(max_offset)
 }
 
 fn resize_border(ctx: &egui::Context) {
@@ -3239,14 +3343,15 @@ impl eframe::App for App {
                             .color(p.accent),
                     );
                     let icons_w = 3. * 28. + 2. * ui.spacing().item_spacing.x;
-                    let edit_w = (ui.available_width() - icons_w - 10.).max(80.);
+                    let edit_w = (ui.available_width() - icons_w - 23.).max(80.);
                     let edit = ui.add(
                         egui::TextEdit::singleline(&mut self.query)
-                            .hint_text("搜索剪贴板…　> 工具 · = 计算")
+                            .hint_text(RichText::new("搜索剪贴板…　> 工具 · = 计算").color(p.text_dim))
                             .font(egui::TextStyle::Body)
                             .desired_width(edit_w)
                             .char_limit(4096)
-                            .frame(false),
+                            .margin(egui::Margin::symmetric(7, 4))
+                            .background_color(p.input),
                     );
                     if ghost_icon(ui, &p, "pin", self.pinned, if self.pinned { "取消固定 · 点击窗口外自动收起" } else { "固定窗口 · 点击窗口外保持显示" }).clicked() {
                         self.pinned = !self.pinned;
@@ -3387,7 +3492,13 @@ impl eframe::App for App {
                                     self.dirty = true;
                                 }
                             });
-                            ui.label(RichText::new("点记录左侧 + 加入；↑ ↓ 调整顺序。下一条按顺序取出，合并粘贴仅支持文字。").size(11.).color(p.text_dim));
+                            ui.label(
+                                RichText::new(
+                                    "点记录左侧图标加入；↑ ↓ 调整顺序。下一条按顺序取出，合并粘贴仅支持文字。",
+                                )
+                                .size(11.)
+                                .color(p.text_dim),
+                            );
                         });
                     });
             }
@@ -3488,62 +3599,65 @@ impl eframe::App for App {
                     ui.cursor().top() - 6.,
                     egui::Stroke::new(1., p.hairline),
                 );
-                ui.horizontal(|ui| {
-                    let enabled = self.backend.store.lock().unwrap().settings.enabled;
-                    let status = egui::Button::new(
-                        RichText::new(if enabled {
-                            "● 记录中"
-                        } else {
-                            "○ 已暂停"
-                        })
-                        .size(10.5)
-                        .color(if enabled {
-                            p.accent
-                        } else {
-                            p.text_dim
-                        }),
-                    )
-                    .frame(false);
-                    if ui
-                        .add(status)
-                        .on_hover_text(if enabled {
-                            "点击暂停记录"
-                        } else {
-                            "点击恢复记录"
-                        })
-                        .clicked()
-                    {
-                        self.operation(|s| {
-                            let mut c = s.settings.clone();
-                            c.enabled = !c.enabled;
-                            s.save_settings(c)
-                        });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.;
+                    for (key, label) in [
+                        ("Esc", "关闭"),
+                        (">", "工具"),
+                        ("Ctrl+P", "预览"),
+                        ("⇧⏎", "复制"),
+                        ("⏎", "粘贴"),
+                        ("↑↓", "选择"),
+                    ] {
+                        ui.label(RichText::new(label).size(10.).color(p.text_dim));
+                        kbd(ui, &p, key);
+                        ui.add_space(6.);
                     }
-                    ui.label(
-                        mono(format!("· {} 条", self.items.len()))
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let enabled = self.backend.store.lock().unwrap().settings.enabled;
+                        let status = egui::Button::new(
+                            RichText::new(if enabled {
+                                "● 记录中"
+                            } else {
+                                "○ 已暂停"
+                            })
                             .size(10.5)
-                            .color(p.text_dim),
-                    );
-                    let backend_status = self.backend.status.lock().unwrap().clone();
-                    if !backend_status.is_empty() {
-                        ui.label(mono(backend_status).size(10.5).color(p.text_dim));
-                    }
-                    if busy {
-                        ui.spinner();
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 4.;
-                        for (key, label) in [
-                            ("Esc", "关闭"),
-                            (">", "工具"),
-                            ("Ctrl+P", "预览"),
-                            ("⇧⏎", "复制"),
-                            ("⏎", "粘贴"),
-                            ("↑↓", "选择"),
-                        ] {
-                            ui.label(RichText::new(label).size(10.).color(p.text_dim));
-                            kbd(ui, &p, key);
-                            ui.add_space(6.);
+                            .color(if enabled {
+                                p.accent
+                            } else {
+                                p.text_dim
+                            }),
+                        )
+                        .frame(false);
+                        if ui
+                            .add(status)
+                            .on_hover_text(if enabled {
+                                "点击暂停记录"
+                            } else {
+                                "点击恢复记录"
+                            })
+                            .clicked()
+                        {
+                            self.operation(|s| {
+                                let mut c = s.settings.clone();
+                                c.enabled = !c.enabled;
+                                s.save_settings(c)
+                            });
+                        }
+                        ui.label(
+                            mono(format!("· {} 条", self.items.len()))
+                                .size(10.5)
+                                .color(p.text_dim),
+                        );
+                        let backend_status = self.backend.status.lock().unwrap().clone();
+                        if busy {
+                            ui.spinner();
+                        }
+                        if !backend_status.is_empty() {
+                            ui.add(
+                                egui::Label::new(mono(backend_status).size(10.5).color(p.text_dim))
+                                    .truncate(),
+                            );
                         }
                     });
                 });
@@ -3565,15 +3679,22 @@ impl eframe::App for App {
                         self.command_page(ui);
                         return;
                     }
-                    let drawer_w = if self.preview_open { 260. } else { 0. };
-                    let list_w = (ui.available_width() - drawer_w).max(120.);
+                    let drawer_w = if self.preview_open {
+                        (ui.available_width() * 0.42).clamp(250., 360.)
+                    } else {
+                        0.
+                    };
+                    let list_w = ui.available_width() - drawer_w;
                     // 注意：横向布局里 available_height() 不可靠（cursor 高度为 0），先取好。
                     let panel_h = ui.available_height();
-                    ui.horizontal(|ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.;
                         ui.allocate_ui_with_layout(
                             Vec2::new(list_w, panel_h),
                             egui::Layout::top_down(egui::Align::LEFT),
                             |ui| {
+                                ui.spacing_mut().item_spacing = Vec2::splat(ROW_STEP - ROW_HEIGHT);
+                                ui.add_space(4.);
                                 if self.items.is_empty() {
                                     ui.add_space(80.);
                                     ui.centered_and_justified(|ui| {
@@ -3605,31 +3726,35 @@ impl eframe::App for App {
                                     });
                                     return;
                                 }
-                                if self.history_up_distance > 140.
+                                let scroll_selected = std::mem::take(&mut self.scroll_selected);
+                                if !scroll_selected
+                                    && self.history_up_distance > 140.
                                     && self.history_offset > ROW_STEP * 3.
                                 {
                                     ui.horizontal(|ui| {
                                         if ui.button("↑ 回到顶部").clicked() {
                                             self.history_top = true;
                                             self.history_up_distance = 0.;
-                                            self.scroll_selected = false;
                                         }
                                     });
                                 }
                                 let mut area = egui::ScrollArea::vertical()
                                     .id_salt("history")
                                     .auto_shrink([false, false]);
-                                if self.scroll_selected {
+                                let history_top = std::mem::take(&mut self.history_top);
+                                if history_top {
+                                    area = area.vertical_scroll_offset(0.);
+                                } else if scroll_selected {
                                     if let Some(index) =
                                         self.items.iter().position(|e| e.id == self.selected)
                                     {
-                                        area = area.vertical_scroll_offset(index as f32 * ROW_STEP);
+                                        area = area.vertical_scroll_offset(history_selection_offset(
+                                            index,
+                                            self.items.len(),
+                                            self.history_offset,
+                                            ui.available_height(),
+                                        ));
                                     }
-                                    self.scroll_selected = false;
-                                }
-                                if self.history_top {
-                                    area = area.vertical_scroll_offset(0.);
-                                    self.history_top = false;
                                 }
                                 let items = std::mem::take(&mut self.items);
                                 self.thumb_budget = THUMB_BUDGET;
@@ -3639,6 +3764,8 @@ impl eframe::App for App {
                                         for index in range {
                                             let item = &items[index];
                                             ui.horizontal(|ui| {
+                                                ui.set_height(ROW_HEIGHT);
+                                                ui.add_space(HISTORY_INSET);
                                                 let in_queue = self.filter == "queue";
                                                 let queued = self
                                                     .backend
@@ -3648,26 +3775,7 @@ impl eframe::App for App {
                                                     .organizer
                                                     .queue
                                                     .contains(&item.id);
-                                                if ui
-                                                    .add(
-                                                        egui::Button::new(
-                                                            mono(if queued { "−" } else { "+" })
-                                                                .color(p.accent),
-                                                        )
-                                                        .fill(if queued {
-                                                            p.accent_soft
-                                                        } else {
-                                                            Color32::TRANSPARENT
-                                                        })
-                                                        .min_size(Vec2::new(24., 24.)),
-                                                    )
-                                                    .on_hover_text(if queued {
-                                                        "已加入排列，点击移除"
-                                                    } else {
-                                                        "加入排列粘贴"
-                                                    })
-                                                    .clicked()
-                                                {
+                                                if queue_action(ui, &p, queued).clicked() {
                                                     let id = item.id.clone();
                                                     self.operation(|s| {
                                                         let mut q = s.organizer.queue.clone();
@@ -3680,6 +3788,7 @@ impl eframe::App for App {
                                                     });
                                                 }
                                                 let width = ui.available_width()
+                                                    - HISTORY_INSET
                                                     - if in_queue { 64. } else { 0. };
                                                 let (rect, response) = ui.allocate_exact_size(
                                                     Vec2::new(width, ROW_HEIGHT),
@@ -3694,15 +3803,10 @@ impl eframe::App for App {
                                                 let fill = if selected {
                                                     p.card_selected
                                                 } else {
-                                                    mix(p.card, p.card_hover, hover)
-                                                };
-                                                let border = if selected {
-                                                    p.accent
-                                                } else {
-                                                    mix(p.hairline, p.accent, hover * 0.6)
+                                                    p.card_hover.gamma_multiply(hover)
                                                 };
                                                 // Paint the card, then draw contents on top in a child UI.
-                                                let corner = CornerRadius::same(5);
+                                                let corner = CornerRadius::same(8);
                                                 ui.painter().add(egui::Shape::rect_filled(
                                                     rect, corner, fill,
                                                 ));
@@ -3721,17 +3825,22 @@ impl eframe::App for App {
                                                         p.accent,
                                                     ));
                                                 }
-                                                ui.painter().add(egui::Shape::rect_stroke(
-                                                    rect,
-                                                    corner,
-                                                    egui::Stroke::new(1., border),
-                                                    egui::StrokeKind::Inside,
-                                                ));
+                                                if !selected {
+                                                    ui.painter().hline(
+                                                        rect.shrink2(Vec2::new(10., 0.)).x_range(),
+                                                        rect.bottom(),
+                                                        egui::Stroke::new(1., p.hairline),
+                                                    );
+                                                }
                                                 let mut card = ui.new_child(
                                                     egui::UiBuilder::new()
                                                         .id_salt(egui::Id::new(&item.id))
-                                                        .max_rect(rect.shrink2(Vec2::new(12., 6.))),
+                                                        .max_rect(rect.shrink2(Vec2::new(10., 8.)))
+                                                        .layout(egui::Layout::top_down(
+                                                            egui::Align::LEFT,
+                                                        )),
                                                 );
+                                                card.set_clip_rect(ui.clip_rect().intersect(rect));
                                                 card.horizontal_top(|ui| {
                                                     if item.kind == "image" {
                                                         self.row_thumbnail(ui, item);
@@ -3771,13 +3880,6 @@ impl eframe::App for App {
                                                                 _ => "TXT",
                                                             };
                                                             kind_tag(ui, &p, kind);
-                                                            if !item.source.is_empty() {
-                                                                ui.label(
-                                                                    RichText::new(&item.source)
-                                                                        .small()
-                                                                        .color(p.text_dim),
-                                                                );
-                                                            }
                                                             ui.with_layout(
                                                                 egui::Layout::right_to_left(
                                                                     egui::Align::Center,
@@ -3790,13 +3892,15 @@ impl eframe::App for App {
                                                                         .size(10.5)
                                                                         .color(p.text_dim),
                                                                     );
-                                                                    if selected {
-                                                                        ui.add_space(8.);
-                                                                        ui.label(
-                                                                            mono("⏎ 粘贴")
-                                                                                .size(10.5)
-                                                                                .strong()
-                                                                                .color(p.accent),
+                                                                    if !item.source.is_empty() {
+                                                                        ui.with_layout(
+                                                                            egui::Layout::left_to_right(egui::Align::Center),
+                                                                            |ui| {
+                                                                                ui.add(
+                                                                                    egui::Label::new(RichText::new(&item.source).small().color(p.text_dim))
+                                                                                        .truncate(),
+                                                                                );
+                                                                            },
                                                                         );
                                                                     }
                                                                 },
@@ -3844,20 +3948,17 @@ impl eframe::App for App {
                                     });
                                 let offset = history_scroll.state.offset.y;
                                 let delta = self.history_offset - offset;
-                                if delta > 0. {
+                                if history_top || scroll_selected || offset < 1. || delta < -1. {
+                                    self.history_up_distance = 0.;
+                                } else if delta > 0. {
                                     self.history_up_distance += delta;
-                                } else if delta < -1. {
-                                    self.history_up_distance = 0.;
-                                }
-                                if offset < 1. {
-                                    self.history_up_distance = 0.;
                                 }
                                 self.history_offset = offset;
                                 self.items = items;
                             },
                         );
                         if self.preview_open {
-                            self.preview_drawer(ui, panel_h);
+                            self.preview_drawer(ui, drawer_w, panel_h);
                         }
                     });
                 });
@@ -4875,6 +4976,62 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_navigation_keeps_the_entire_history_row_visible() {
+        let viewport_height = 250.;
+        let count = 12;
+        // Select the clipped row at the top, a fully visible row, a clipped
+        // row at the bottom, and the final row after a page jump.
+        for (index, previous_offset, expected_offset) in [
+            (0, 20., 0.),
+            (3, 48., 48.),
+            (4, 48., 102.),
+            (11, 300., 606.),
+        ] {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(320., viewport_height),
+                )),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        ui.spacing_mut().item_spacing.y = ROW_STEP - ROW_HEIGHT;
+                        let offset = history_selection_offset(
+                            index,
+                            count,
+                            previous_offset,
+                            ui.available_height(),
+                        );
+                        assert_eq!(offset, expected_offset);
+                        let mut selected_rect = None;
+                        let scroll = egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .vertical_scroll_offset(offset)
+                            .show_rows(ui, ROW_HEIGHT, count, |ui, range| {
+                                for row in range {
+                                    ui.horizontal(|ui| {
+                                        ui.set_height(ROW_HEIGHT);
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            Vec2::new(100., ROW_HEIGHT),
+                                            egui::Sense::click(),
+                                        );
+                                        if row == index {
+                                            selected_rect = Some(rect);
+                                        }
+                                    });
+                                }
+                            });
+                        assert!(scroll.inner_rect.contains_rect(selected_rect.unwrap()));
+                    });
+            });
+        }
+    }
 
     #[test]
     fn launcher_hotkey_defaults_and_conflicts() {

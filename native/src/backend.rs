@@ -178,6 +178,16 @@ impl Backend {
                     }
                 };
                 platform::write(text.as_deref(), png.as_deref(), owner)?;
+                // Internal clipboard writes are ignored by the monitor. Promote
+                // the original record explicitly, including copy-only actions
+                // and copies whose subsequent automatic paste cannot complete.
+                if !merged {
+                    this.store
+                        .lock()
+                        .unwrap()
+                        .promote(&used_id)
+                        .map_err(|error| format!("已复制，但更新历史顺序失败：{error}"))?;
+                }
                 if paste {
                     if !platform::valid_target(target, owner) {
                         return Err("已复制，请切换到目标应用手动粘贴".into());

@@ -35,11 +35,21 @@ SHA256.txt
 
 Set CLIBO_DATA_DIR to use an isolated data directory for tests or demos. Clipboard content and settings are stored in the local encrypted database; Clibo does not upload clipboard contents.
 
+## Calculator
+
+Type `=` in the clipboard search box to open the calculator. Under 最近复制, choose 插入, + 加, − 减, × 乘 or ÷ 除, then click recent copied numbers. The first number starts an empty calculation; further clicks apply the selected operation to the current result immediately. Switching operations continues from the current result and automatically groups the expression when needed. Repeated clicks count each time.
+
+撤销上一步 reverses up to 100 recent number clicks. Editing or clearing the expression, loading a different expression, or reopening the calculator starts a new undo sequence. Division by zero and out-of-range results show a message and preserve the previous calculation. The selected click mode stays active during this app session. Enter confirms a calculation in history; Shift+Enter copies its full result.
+
 ## Platform status
 
 The downloadable release targets Windows x64. macOS platform code and CI checks are included, but .app packaging, signing, and real-device validation are not complete.
 
 ## Launcher
+
+On Windows, ordinary application, shortcut, file and URL launches use the documented `ShellExecuteW` API. Clibo no longer drives Explorer through `IShellDispatch2` COM automation, which avoids an extra shell-automation boundary that can hang on Explorer extensions or security filters. Launching still happens off the UI thread, and this does not guarantee that security software will allow a target or ignore the normal Clibo-to-target process relationship. Ctrl+Shift+Enter still uses the normal Windows administrator launch request.
+
+The live desktop launch check lives separately in `tools/desktop-launch-check`, outside the main test executable. It builds a fixed helper, then checks direct EXE and shortcut launches using the same shell API as Clibo. It does not copy its own executable or assert that Explorer is the child parent. See that tool's README for build and run instructions. Security-software acceptance must be verified separately; a passing launch check does not establish that a detection is a false positive.
 
 Chinese result names support full pinyin and initials: search `weixin`, `wei xin`, or `wx` for 微信; `app wx` limits results to applications. Matching is case-insensitive. Pinyin is generated locally using each character's default pronunciation; alternate polyphonic readings are not currently expanded. Application and file results display Windows shell icons, with enlarged icons on hover.
 

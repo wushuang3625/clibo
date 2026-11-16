@@ -356,6 +356,38 @@ impl Store {
         String::from_utf8(raw).map_err(|_| "JSON 历史内容损坏".into())
     }
 
+    fn next_copied_at(&self) -> i64 {
+        // Keep persisted order deterministic even for copies in the same millisecond.
+        now().max(
+            self.entries
+                .iter()
+                .map(|entry| entry.view.copied_at)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1),
+        )
+    }
+
+    pub fn promote(&mut self, id: &str) -> Result<(), String> {
+        let position = self
+            .entries
+            .iter()
+            .position(|entry| entry.view.id == id)
+            .ok_or("记录已不存在")?;
+        let copied_at = self.next_copied_at();
+        self.db
+            .execute(
+                "UPDATE clips SET copied_at=?1 WHERE id=?2",
+                params![copied_at, id],
+            )
+            .map_err(db_err)?;
+        // Only change the resident order after the database write succeeds.
+        let mut entry = self.entries.remove(position);
+        entry.view.copied_at = copied_at;
+        self.entries.insert(0, entry);
+        Ok(())
+    }
+
     pub fn insert(&mut self, capture: Captured) -> Result<bool, String> {
         let data = capture
             .png
@@ -390,7 +422,7 @@ impl Store {
             // untouched until SQLite commits. A failed write must not lose history
             // from memory for the remainder of the process lifetime.
             let mut entry = self.entries[position].clone();
-            entry.view.copied_at = now();
+            entry.view.copied_at = self.next_copied_at();
             let removed = evictions(
                 std::iter::once(&entry).chain(
                     self.entries
@@ -437,7 +469,7 @@ impl Store {
                 kind: kind.into(),
                 preview: preview(&secret, kind),
                 source: secret.source.clone(),
-                copied_at: now(),
+                copied_at: self.next_copied_at(),
                 pinned: false,
                 bytes,
                 group_ids: Vec::new(),
@@ -1067,6 +1099,121 @@ mod tests {
         // timestamp moves but the sealed secret is not rewritten.
         assert_eq!(s.secret(&id).unwrap().source, "First.exe");
         assert_eq!(s.entries[0].view.source, "First.exe");
+    }
+    #[test]
+    fn used_history_moves_to_front_without_losing_metadata_and_survives_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("used-history.db");
+        let mut s = Store::open(&path).unwrap();
+        assert!(!s.settings.enabled);
+        s.insert(clip("  original text\n")).unwrap();
+        let id = s.entries[0].view.id.clone();
+        s.group("", "work", false).unwrap();
+        let groups = vec![s.organizer.groups[0].id.clone()];
+        s.annotate(&id, &groups, "keep this note").unwrap();
+        s.pin(&id).unwrap();
+        s.insert(clip("newer")).unwrap();
+        let newer = s.entries[0].view.id.clone();
+        s.queue(vec![newer.clone(), id.clone()]).unwrap();
+        let sealed_before: Vec<u8> =
+            s.db.query_row("SELECT secret FROM clips WHERE id=?1", [&id], |r| r.get(0))
+                .unwrap();
+        // Force the clock/timestamp collision path without sleeping.
+        let future = now() + 60_000;
+        s.db.execute(
+            "UPDATE clips SET copied_at=?1 WHERE id=?2",
+            params![future, newer],
+        )
+        .unwrap();
+        s.entries[0].view.copied_at = future;
+        s.promote(&id).unwrap();
+        assert_eq!(s.entries[0].view.id, id);
+        assert!(s.entries[0].view.copied_at > future);
+        let used_at = s.entries[0].view.copied_at;
+        s.promote(&id).unwrap();
+        assert!(s.entries[0].view.copied_at > used_at);
+        assert_eq!(s.organizer.queue, vec![newer.clone(), id.clone()]);
+        // A subsequent capture must stay ahead of the promoted record on disk too.
+        s.insert(clip("newest")).unwrap();
+        let newest = s.entries[0].view.id.clone();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        let order: Vec<_> = s.entries.iter().map(|e| e.view.id.clone()).collect();
+        assert_eq!(order, vec![newest, id.clone(), newer.clone()]);
+        assert_eq!(s.organizer.queue, vec![newer, id.clone()]);
+        let entry = &s.entries[1];
+        assert!(entry.view.pinned);
+        assert_eq!(entry.view.group_ids, groups);
+        assert_eq!(entry.view.note, "keep this note");
+        assert_eq!(entry.view.source, "test.exe");
+        assert_eq!(
+            s.secret(&id).unwrap().text.as_deref(),
+            Some("  original text\n")
+        );
+        let sealed_after: Vec<u8> =
+            s.db.query_row("SELECT secret FROM clips WHERE id=?1", [&id], |r| r.get(0))
+                .unwrap();
+        assert_eq!(sealed_after, sealed_before);
+    }
+    #[test]
+    fn used_image_moves_to_front_and_keeps_image_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("used-image.db");
+        let mut s = Store::open(&path).unwrap();
+        let image = image::RgbaImage::from_pixel(2, 1, image::Rgba([12, 34, 56, 255]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        s.insert(Captured {
+            text: None,
+            png: Some(png.clone()),
+            source: "image.exe".into(),
+        })
+        .unwrap();
+        let id = s.entries[0].view.id.clone();
+        s.insert(clip("newer text")).unwrap();
+        s.promote(&id).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.entries.len(), 2);
+        assert_eq!(s.entries[0].view.id, id);
+        assert_eq!(s.entries[0].view.kind, "image");
+        assert_eq!(s.image(&id).unwrap(), png);
+    }
+    #[test]
+    fn failed_promotion_preserves_history_in_memory_and_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("promotion-failure.db");
+        let mut s = Store::open(&path).unwrap();
+        s.insert(clip("first")).unwrap();
+        let first = s.entries[0].view.id.clone();
+        s.insert(clip("second")).unwrap();
+        let before: Vec<_> = s
+            .entries
+            .iter()
+            .map(|e| (e.view.id.clone(), e.view.copied_at))
+            .collect();
+        assert!(s.promote("missing").is_err());
+        s.db.execute_batch(
+            "CREATE TRIGGER refuse_promotion BEFORE UPDATE OF copied_at ON clips \
+             BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+        )
+        .unwrap();
+        assert!(s.promote(&first).is_err());
+        let after: Vec<_> = s
+            .entries
+            .iter()
+            .map(|e| (e.view.id.clone(), e.view.copied_at))
+            .collect();
+        assert_eq!(after, before);
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        let reopened: Vec<_> = s
+            .entries
+            .iter()
+            .map(|e| (e.view.id.clone(), e.view.copied_at))
+            .collect();
+        assert_eq!(reopened, before);
     }
     #[test]
     fn failed_recopy_keeps_resident_history_unchanged() {

@@ -292,6 +292,87 @@ pub struct Record {
     pub answer: Answer,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClipboardMode {
+    #[default]
+    Insert,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
+impl ClipboardMode {
+    pub const ALL: [Self; 5] = [
+        Self::Insert,
+        Self::Add,
+        Self::Subtract,
+        Self::Multiply,
+        Self::Divide,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Insert => "插入",
+            Self::Add => "+ 加",
+            Self::Subtract => "− 减",
+            Self::Multiply => "× 乘",
+            Self::Divide => "÷ 除",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Insert => "点击插入数字",
+            Self::Add => "点击数字累加",
+            Self::Subtract => "点击数字连续相减",
+            Self::Multiply => "点击数字累乘",
+            Self::Divide => "点击数字连续相除",
+        }
+    }
+
+    fn operator(self) -> Option<char> {
+        match self {
+            Self::Insert => None,
+            Self::Add => Some('+'),
+            Self::Subtract => Some('−'),
+            Self::Multiply => Some('×'),
+            Self::Divide => Some('÷'),
+        }
+    }
+}
+
+struct ClipboardStep {
+    expression: String,
+    confirmed: Option<Answer>,
+    continuation_approximate: bool,
+    show_full: bool,
+}
+
+// Only sums at the outer level need grouping before multiplying or dividing.
+// This keeps repeated clicks flat and avoids exhausting the parser's nesting limit.
+fn has_outer_sum(expression: &str) -> bool {
+    let mut depth = 0;
+    let mut previous: Option<char> = None;
+    for c in Parser::new(expression).chars {
+        if c.is_whitespace() {
+            continue;
+        }
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            '+' | '-'
+                if depth == 0
+                    && previous.is_some_and(|p| p.is_ascii_digit() || matches!(p, ')' | '%')) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+        previous = Some(c);
+    }
+    false
+}
+
 #[derive(Default)]
 pub struct Calculator {
     pub active: bool,
@@ -304,6 +385,8 @@ pub struct Calculator {
     pub show_full: bool,
     pub notice: Option<(String, std::time::Instant)>,
     pub removed: Option<(Vec<Record>, std::time::Instant)>,
+    pub clipboard_mode: ClipboardMode,
+    clipboard_steps: Vec<ClipboardStep>,
 }
 impl Calculator {
     pub fn enter(&mut self, expression: &str) {
@@ -313,6 +396,7 @@ impl Calculator {
         self.continuation_approximate = false;
         self.focus = true;
         self.show_full = false;
+        self.reset_clipboard_undo();
     }
     pub fn leave(&mut self) {
         self.draft = self.expression.clone();
@@ -341,6 +425,7 @@ impl Calculator {
         let Some(answer) = self.confirmed.take() else {
             return false;
         };
+        self.reset_clipboard_undo();
         let continuation = !paste && text.starts_with(['+', '-', '*', '/', '×', '÷']);
         self.continuation_approximate = continuation && answer.approximate;
         self.expression = if continuation {
@@ -350,6 +435,102 @@ impl Calculator {
         };
         true
     }
+
+    pub fn reset_clipboard_undo(&mut self) {
+        self.clipboard_steps.clear();
+    }
+
+    pub fn clear_expression(&mut self) {
+        self.expression.clear();
+        self.confirmed = None;
+        self.continuation_approximate = false;
+        self.show_full = false;
+        self.focus = true;
+        self.reset_clipboard_undo();
+    }
+
+    pub fn can_undo_clipboard(&self) -> bool {
+        !self.clipboard_steps.is_empty()
+    }
+
+    pub fn undo_clipboard(&mut self) -> bool {
+        let Some(step) = self.clipboard_steps.pop() else {
+            return false;
+        };
+        self.expression = step.expression;
+        self.confirmed = step.confirmed;
+        self.continuation_approximate = step.continuation_approximate;
+        self.show_full = step.show_full;
+        self.focus = true;
+        true
+    }
+
+    pub fn use_clipboard_number(&mut self, text: &str) -> Result<(), CalcError> {
+        if !is_number(text) {
+            return Err(CalcError {
+                message: "这条记录不是有效数字".into(),
+                position: 0,
+                incomplete: false,
+            });
+        }
+        let text = text.trim();
+        let next = match self.clipboard_mode.operator() {
+            None => format!("{}{text}", self.expression),
+            Some(_) if self.expression.trim().is_empty() => text.to_string(),
+            Some(operator) => {
+                // Reject incomplete expressions and failed operations before changing any state.
+                self.result()?;
+                let left = self.expression.trim();
+                let left = if matches!(
+                    self.clipboard_mode,
+                    ClipboardMode::Multiply | ClipboardMode::Divide
+                ) && has_outer_sum(left)
+                {
+                    format!("({left})")
+                } else {
+                    left.to_string()
+                };
+                let right = if Parser::new(text)
+                    .chars
+                    .first()
+                    .is_some_and(|c| matches!(c, '+' | '-'))
+                {
+                    format!("({text})")
+                } else {
+                    text.to_string()
+                };
+                format!("{left} {operator} {right}")
+            }
+        };
+        if self.clipboard_mode != ClipboardMode::Insert {
+            evaluate(&next)?;
+        } else if next.chars().count() > 4096 {
+            return Err(CalcError {
+                message: "算式最多 4096 个字符".into(),
+                position: 4096,
+                incomplete: false,
+            });
+        }
+        self.clipboard_steps.push(ClipboardStep {
+            expression: self.expression.clone(),
+            confirmed: self.confirmed.clone(),
+            continuation_approximate: self.continuation_approximate,
+            show_full: self.show_full,
+        });
+        // Bound undo storage independently of the calculation history.
+        if self.clipboard_steps.len() > 100 {
+            self.clipboard_steps.remove(0);
+        }
+        if self.expression.trim().is_empty() {
+            self.continuation_approximate = false;
+        }
+        self.expression = next;
+        self.confirmed = None;
+        self.show_full = false;
+        self.focus = true;
+        Ok(())
+    }
+
     pub fn result(&self) -> Result<Answer, CalcError> {
         evaluate(&self.expression).map(|mut answer| {
             answer.approximate |= self.continuation_approximate;
@@ -361,6 +542,179 @@ impl Calculator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clipboard_modes_start_with_first_number_and_allow_repeated_clicks() {
+        for (mode, expected) in [
+            (ClipboardMode::Add, "112"),
+            (ClipboardMode::Subtract, "88"),
+            (ClipboardMode::Multiply, "2000"),
+            (ClipboardMode::Divide, "5"),
+        ] {
+            let mut calc = Calculator::default();
+            calc.enter("");
+            calc.clipboard_mode = mode;
+            calc.use_clipboard_number("100").unwrap();
+            assert_eq!(calc.result().unwrap().full(), "100");
+            calc.use_clipboard_number("10").unwrap();
+            calc.use_clipboard_number("2").unwrap();
+            assert_eq!(calc.result().unwrap().full(), expected, "{mode:?}");
+        }
+        let mut calc = Calculator::default();
+        calc.clipboard_mode = ClipboardMode::Add;
+        calc.use_clipboard_number("12").unwrap();
+        calc.use_clipboard_number("12").unwrap();
+        assert_eq!(calc.result().unwrap().full(), "24");
+        assert!(calc.undo_clipboard());
+        assert_eq!(calc.expression, "12");
+        assert!(calc.undo_clipboard());
+        assert!(calc.expression.is_empty());
+        assert!(!calc.undo_clipboard());
+    }
+
+    #[test]
+    fn clipboard_mode_switches_continue_from_current_result() {
+        let mut calc = Calculator::default();
+        calc.enter("12 + 30");
+        calc.confirm(calc.result().unwrap());
+        calc.clipboard_mode = ClipboardMode::Multiply;
+        calc.use_clipboard_number("5").unwrap();
+        assert_eq!(calc.expression, "(12 + 30) × 5");
+        assert_eq!(calc.result().unwrap().full(), "210");
+        calc.clipboard_mode = ClipboardMode::Subtract;
+        calc.use_clipboard_number("10").unwrap();
+        assert_eq!(calc.result().unwrap().full(), "200");
+        calc.clipboard_mode = ClipboardMode::Divide;
+        calc.use_clipboard_number("2").unwrap();
+        assert_eq!(calc.expression, "((12 + 30) × 5 − 10) ÷ 2");
+        assert_eq!(calc.result().unwrap().full(), "100");
+        assert!(calc.undo_clipboard());
+        assert_eq!(calc.result().unwrap().full(), "200");
+        assert_eq!(calc.clipboard_mode, ClipboardMode::Divide);
+    }
+
+    #[test]
+    fn clipboard_handles_signed_grouped_scientific_and_full_width_numbers() {
+        let mut calc = Calculator::default();
+        calc.enter("0.1");
+        calc.clipboard_mode = ClipboardMode::Add;
+        calc.use_clipboard_number(" 0.2 ").unwrap();
+        assert_eq!(calc.result().unwrap().full(), "0.3");
+        calc.use_clipboard_number("8,007.00").unwrap();
+        calc.clipboard_mode = ClipboardMode::Subtract;
+        calc.use_clipboard_number("-2").unwrap();
+        assert!(calc.expression.ends_with("− (-2)"));
+        assert_eq!(calc.result().unwrap().full(), "8009.3");
+        calc.clear_expression();
+        calc.clipboard_mode = ClipboardMode::Multiply;
+        calc.use_clipboard_number("-1e-3").unwrap();
+        calc.use_clipboard_number("１，０００").unwrap();
+        assert_eq!(calc.expression, "-1e-3 × １，０００");
+        assert_eq!(calc.result().unwrap().full(), "-1");
+        calc.use_clipboard_number("－２").unwrap();
+        assert_eq!(calc.result().unwrap().full(), "2");
+        calc.clipboard_mode = ClipboardMode::Divide;
+        calc.use_clipboard_number("＋２").unwrap();
+        assert_eq!(calc.result().unwrap().full(), "1");
+    }
+
+    #[test]
+    fn clipboard_failures_keep_expression_result_and_undo() {
+        let mut calc = Calculator::default();
+        calc.enter("100");
+        calc.clipboard_mode = ClipboardMode::Divide;
+        calc.use_clipboard_number("2").unwrap();
+        calc.confirm(calc.result().unwrap());
+        calc.show_full = true;
+        let previous = calc.expression.clone();
+        for text in ["0", "-0", "0.00", "abc", "1+2"] {
+            assert!(calc.use_clipboard_number(text).is_err());
+            assert_eq!(calc.expression, previous);
+            assert_eq!(calc.result().unwrap().full(), "50");
+            assert!(calc.confirmed.is_some());
+            assert!(calc.show_full);
+        }
+        assert!(calc.undo_clipboard());
+        assert_eq!(calc.expression, "100");
+        assert!(!calc.can_undo_clipboard());
+        calc.enter("12*");
+        assert!(calc.use_clipboard_number("2").is_err());
+        assert_eq!(calc.expression, "12*");
+        assert!(!calc.can_undo_clipboard());
+        calc.enter("79228162514264337593543950335");
+        calc.clipboard_mode = ClipboardMode::Add;
+        assert!(calc.use_clipboard_number("1").is_err());
+        assert_eq!(calc.expression, "79228162514264337593543950335");
+    }
+
+    #[test]
+    fn clipboard_undo_restores_precision_confirmation_and_clear_resets_it() {
+        let mut calc = Calculator::default();
+        calc.enter("1/3");
+        calc.confirm(calc.result().unwrap());
+        let answer = calc.confirmed.clone();
+        calc.first_input("*", false);
+        calc.expression.push_str("*3");
+        calc.confirm(calc.result().unwrap());
+        let previous = calc.expression.clone();
+        let confirmed = calc.confirmed.clone();
+        calc.show_full = true;
+        calc.clipboard_mode = ClipboardMode::Multiply;
+        calc.use_clipboard_number("2").unwrap();
+        assert!(calc.result().unwrap().approximate);
+        assert!(calc.undo_clipboard());
+        assert_eq!(calc.expression, previous);
+        assert_eq!(calc.confirmed, confirmed);
+        assert!(calc.continuation_approximate);
+        assert!(calc.show_full);
+        assert!(answer.unwrap().approximate);
+        calc.use_clipboard_number("2").unwrap();
+        calc.clear_expression();
+        assert!(!calc.can_undo_clipboard());
+        assert!(!calc.continuation_approximate);
+        assert!(!calc.show_full);
+        assert_eq!(calc.clipboard_mode, ClipboardMode::Multiply);
+        calc.use_clipboard_number("0").unwrap();
+        assert_eq!(calc.result().unwrap().full(), "0");
+        assert!(!calc.result().unwrap().approximate);
+        calc.enter(" ");
+        calc.continuation_approximate = true;
+        calc.use_clipboard_number("2").unwrap();
+        assert!(!calc.result().unwrap().approximate);
+        assert!(calc.undo_clipboard());
+        assert!(calc.continuation_approximate);
+    }
+
+    #[test]
+    fn clipboard_insert_and_long_runs_remain_usable() {
+        let mut calc = Calculator::default();
+        calc.enter("12+");
+        calc.use_clipboard_number("30").unwrap();
+        assert_eq!(calc.expression, "12+30");
+        assert!(calc.undo_clipboard());
+        assert_eq!(calc.expression, "12+");
+        calc.clear_expression();
+        for mode in [
+            ClipboardMode::Add,
+            ClipboardMode::Subtract,
+            ClipboardMode::Multiply,
+            ClipboardMode::Divide,
+        ] {
+            calc.clear_expression();
+            calc.clipboard_mode = mode;
+            for _ in 0..200 {
+                calc.use_clipboard_number("1").unwrap();
+            }
+            assert!(calc.result().is_ok());
+            assert_eq!(calc.clipboard_steps.len(), 100);
+            calc.reset_clipboard_undo();
+            assert!(!calc.can_undo_clipboard());
+        }
+        calc.enter(&"1".repeat(4096));
+        calc.clipboard_mode = ClipboardMode::Insert;
+        assert!(calc.use_clipboard_number("2").is_err());
+        assert_eq!(calc.expression.len(), 4096);
+    }
+
     #[test]
     fn arithmetic_and_precedence() {
         for (expression, expected) in [

@@ -1,0 +1,23 @@
+[package]
+name = "clibo-desktop-launch-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Keep these desktop-only probes out of Clibo's main binary and unit tests.
+[workspace]
+
+[[bin]]
+name = "clibo-desktop-check"
+path = "src/main.rs"
+test = false
+
+[[bin]]
+name = "clibo-launch-probe"
+path = "src/probe.rs"
+test = false
+
+[target.'cfg(windows)'.dependencies]
+tempfile = "3"
+windows = { version = "=0.61.3", features = ["Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Shell"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

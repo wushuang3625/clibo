@@ -18,6 +18,12 @@ enum SearchDone {
     Results(u64, Results),
     Icon(String, Vec<u8>),
 }
+
+struct LaunchDone {
+    token: u64,
+    result: Result<(), String>,
+    recent_target: Option<String>,
+}
 struct Worker {
     tx: mpsc::Sender<SearchJob>,
     rx: mpsc::Receiver<SearchDone>,
@@ -109,6 +115,9 @@ pub(super) struct LauncherPage {
     notice: String,
     search_note: String,
     confirm: Option<Row>,
+    launch_rx: Option<mpsc::Receiver<LaunchDone>>,
+    launch_token: u64,
+    launch_pending: bool,
     icons: HashMap<String, egui::TextureHandle>,
     original: Option<egui::Rect>,
     work: Option<egui::Rect>,
@@ -362,6 +371,71 @@ impl App {
         self.focus_search = true;
         self.dirty = true;
     }
+
+    fn start_launcher_open(
+        &mut self,
+        ctx: &egui::Context,
+        entry: Entry,
+        admin: bool,
+        recent_target: Option<String>,
+    ) {
+        if self.launcher.launch_pending {
+            return;
+        }
+        self.launcher.launch_token = self.launcher.launch_token.wrapping_add(1);
+        let token = self.launcher.launch_token;
+        let (tx, rx) = mpsc::channel();
+        self.launcher.launch_rx = Some(rx);
+        self.launcher.launch_pending = true;
+        self.launcher.notice = "正在打开…".into();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            let result = launcher::launch_as(&entry, admin);
+            let _ = tx.send(LaunchDone {
+                token,
+                result,
+                recent_target,
+            });
+            repaint.request_repaint();
+        });
+    }
+
+    fn poll_launcher_open(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.launcher.launch_rx else {
+            return;
+        };
+        let done = match rx.try_recv() {
+            Ok(done) => done,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.launcher.launch_rx = None;
+                self.launcher.launch_pending = false;
+                self.launcher.notice = "启动请求未完成，请检查目标或安全软件提示".into();
+                return;
+            }
+        };
+        if done.token != self.launcher.launch_token {
+            return;
+        }
+        self.launcher.launch_rx = None;
+        self.launcher.launch_pending = false;
+        match done.result {
+            Ok(()) => {
+                if let Some(target) = done.recent_target {
+                    if let Err(error) = self.persist_launcher(|settings| {
+                        settings.launcher_recent.retain(|old| old != &target);
+                        settings.launcher_recent.insert(0, target);
+                        settings.launcher_recent.truncate(50);
+                    }) {
+                        self.backend.report(Err(error));
+                    }
+                }
+                self.hide(ctx);
+            }
+            Err(error) => self.launcher.notice = error,
+        }
+    }
+
     fn launcher_execute(
         &mut self,
         ctx: &egui::Context,
@@ -370,38 +444,29 @@ impl App {
         admin: bool,
         confirmed: bool,
     ) {
+        if self.launcher.launch_pending {
+            return;
+        }
         if folder {
-            let result = row
+            let target = row
                 .target()
                 .filter(|target| !launcher::is_web_url(target))
                 .and_then(|target| Path::new(target).parent())
                 .ok_or_else(|| "此结果没有所在文件夹".to_owned())
-                .and_then(|path| {
-                    launcher::launch(&Entry {
-                        name: "所在文件夹".into(),
-                        target: path.to_string_lossy().into_owned(),
-                    })
+                .map(|path| Entry {
+                    name: "所在文件夹".into(),
+                    target: path.to_string_lossy().into_owned(),
                 });
-            match result {
-                Ok(()) => self.hide(ctx),
+            match target {
+                Ok(entry) => self.start_launcher_open(ctx, entry, false, None),
                 Err(error) => self.launcher.notice = error,
             }
             return;
         }
         let result = match row.action.clone() {
             Action::Open(entry) => {
-                let result = launcher::launch_as(&entry, admin);
-                if result.is_ok() {
-                    let target = entry.target;
-                    if let Err(error) = self.persist_launcher(|s| {
-                        s.launcher_recent.retain(|old| old != &target);
-                        s.launcher_recent.insert(0, target);
-                        s.launcher_recent.truncate(50);
-                    }) {
-                        self.backend.report(Err(error));
-                    }
-                }
-                result
+                self.start_launcher_open(ctx, entry.clone(), admin, Some(entry.target));
+                return;
             }
             Action::Copy(text) => platform::write(Some(&text), None, self.owner),
             Action::Builtin(action) => {
@@ -443,6 +508,7 @@ impl App {
         }
     }
     pub(super) fn launcher_page(&mut self, ctx: &egui::Context) {
+        self.poll_launcher_open(ctx);
         if !self.launcher.loaded {
             self.launcher.loaded = true;
             self.launcher.focus = true;

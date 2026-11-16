@@ -1,5 +1,5 @@
 use super::*;
-use crate::calculator::Answer;
+use crate::calculator::{Answer, ClipboardMode};
 use std::time::{Duration, Instant};
 
 fn is_numeric_clipboard_item(text: &str) -> bool {
@@ -65,12 +65,14 @@ impl App {
             .and_then(|secret| secret.text.ok_or_else(|| "这条记录没有文本内容".into()));
         match text {
             Ok(text) => {
-                self.calculator.expression.push_str(&text);
-                self.calculator.confirmed = None;
-                self.calculator.continuation_approximate = false;
-                self.calculator.show_full = false;
-                self.calculator.focus = true;
-                self.calculator.notice = Some(("已追加复制内容".into(), Instant::now()));
+                let message = match self.calculator.use_clipboard_number(&text) {
+                    Ok(()) => match self.calculator.clipboard_mode {
+                        ClipboardMode::Insert => "已插入数字".into(),
+                        _ => "已计算 · 可撤销上一步".into(),
+                    },
+                    Err(error) => error.message,
+                };
+                self.calculator.notice = Some((message, Instant::now()));
             }
             Err(error) => self.backend.report(Err(error)),
         }
@@ -231,11 +233,11 @@ impl App {
                             self.calculator.confirmed = None;
                             self.calculator.show_full = false;
                         }
+                        if output.response.changed() {
+                            self.calculator.reset_clipboard_undo();
+                        }
                         if ui.button("清空").clicked() {
-                            self.calculator.expression.clear();
-                            self.calculator.confirmed = None;
-                            self.calculator.continuation_approximate = false;
-                            self.calculator.focus = true;
+                            self.calculator.clear_expression();
                         }
                         if ui.button("返回剪贴板").clicked() {
                             self.leave_calculator();
@@ -255,6 +257,7 @@ impl App {
             }) {
                 self.calculator.expression = paste;
                 self.calculator.confirmed = None;
+                self.calculator.reset_clipboard_undo();
             }
         }
         let result = self.calculator.result();
@@ -319,6 +322,7 @@ impl App {
                                         if ui.button(example).clicked() {
                                             self.calculator.expression = example.into();
                                             self.calculator.focus = true;
+                                            self.calculator.reset_clipboard_undo();
                                         }
                                     }
                                     if !self.calculator.draft.is_empty()
@@ -326,6 +330,7 @@ impl App {
                                     {
                                         self.calculator.expression = self.calculator.draft.clone();
                                         self.calculator.focus = true;
+                                        self.calculator.reset_clipboard_undo();
                                     }
                                     if ui.small_button("按文本搜索 =").clicked() {
                                         self.leave_calculator();
@@ -379,14 +384,36 @@ impl App {
                     }
                     ui.add_space(12.);
                     let clipboard_items = self.calculator_clipboard_items();
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("最近复制").strong().color(p.text));
-                        ui.label(
-                            RichText::new("点击追加到算式 · 滚轮浏览")
-                                .size(11.)
-                                .color(p.text_dim),
-                        );
+                        for mode in ClipboardMode::ALL {
+                            ui.selectable_value(
+                                &mut self.calculator.clipboard_mode,
+                                mode,
+                                mode.label(),
+                            )
+                            .on_hover_text(mode.hint());
+                        }
+                        if ui
+                            .add_enabled(
+                                self.calculator.can_undo_clipboard(),
+                                egui::Button::new("撤销上一步"),
+                            )
+                            .on_hover_text("撤销最近一次点击数字；手动修改算式后重新开始记录")
+                            .clicked()
+                        {
+                            self.calculator.undo_clipboard();
+                            self.calculator.notice = Some(("已撤销上一步".into(), Instant::now()));
+                        }
                     });
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · 滚轮浏览",
+                            self.calculator.clipboard_mode.hint()
+                        ))
+                        .size(11.)
+                        .color(p.text_dim),
+                    );
                     ui.add_space(6.);
                     if clipboard_items.is_empty() {
                         egui::Frame::new()
@@ -397,9 +424,11 @@ impl App {
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.label(
-                                    RichText::new("复制数字或算式后，会显示在这里")
-                                        .size(12.)
-                                        .color(p.text_dim),
+                                    RichText::new(
+                                        "复制数字后，会显示在这里；选择运算后连续点击即可计算",
+                                    )
+                                    .size(12.)
+                                    .color(p.text_dim),
                                 );
                             });
                     } else {
@@ -431,9 +460,10 @@ impl App {
                                             if ui
                                                 .add_sized([180., 42.], button)
                                                 .on_hover_text(format!(
-                                                    "{} · {}\n点击追加到计算输入框",
+                                                    "{} · {}\n{}",
                                                     item.source,
-                                                    time_label(item.copied_at)
+                                                    time_label(item.copied_at),
+                                                    self.calculator.clipboard_mode.hint()
                                                 ))
                                                 .clicked()
                                             {
@@ -512,6 +542,7 @@ impl App {
                                                 record.answer.approximate;
                                             self.calculator.confirmed = None;
                                             self.calculator.focus = true;
+                                            self.calculator.reset_clipboard_undo();
                                         }
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),

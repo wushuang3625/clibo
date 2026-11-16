@@ -128,9 +128,9 @@ pub(super) fn highlight(text: &str, dark: bool, theme: Theme) -> egui::text::Lay
             &text[start..i],
             0.,
             egui::TextFormat {
-                font_id: egui::FontId::monospace(14.),
+                font_id: egui::FontId::monospace(12.),
                 color,
-                line_height: Some(21.),
+                line_height: Some(19.),
                 ..Default::default()
             },
         );

@@ -8,6 +8,8 @@ use windows_sys::Win32::{
     UI::{Shell::*, WindowsAndMessaging::*},
 };
 
+mod desktop;
+
 pub struct ShellSession(bool);
 impl ShellSession {
     pub fn new() -> Self {
@@ -50,11 +52,11 @@ pub fn open(target: &str, admin: bool) -> Result<(), String> {
     if target.contains('\0') {
         return Err("目标包含无效字符".into());
     }
+    if !admin {
+        return desktop::open(target);
+    }
     let target: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
-    let verb: Vec<u16> = if admin { "runas" } else { "open" }
-        .encode_utf16()
-        .chain(Some(0))
-        .collect();
+    let verb: Vec<u16> = "runas".encode_utf16().chain(Some(0)).collect();
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
@@ -413,6 +415,16 @@ pub fn icon(path: &Path) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn invalid_launcher_target_is_rejected_before_either_launch_path() {
+        for admin in [false, true] {
+            assert_eq!(
+                super::open("bad\0target", admin),
+                Err("目标包含无效字符".into())
+            );
+        }
+    }
+
     #[test]
     fn icon_lookup_accepts_forward_slashes_from_catalog_paths() {
         let _session = super::ShellSession::new();

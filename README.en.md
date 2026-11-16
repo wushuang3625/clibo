@@ -17,7 +17,7 @@ Current version: **0.6.1 native preview**.
 - A JSON workspace with validation, formatting, tree expand / collapse, nested-field search, and compact / formatted copy.
 - Global shortcuts, system tray, pinned panels, focus-loss hiding, and single-instance behavior.
 - A launcher (Alt + S) that discovers Start Menu apps and searches custom entries, files, folders, and browser bookmarks.
-- A temporary calculator entered by typing = in the search box.
+- A temporary calculator entered by typing = in the search box, with recent copied numbers for insertion, repeated addition/subtraction/multiplication/division, and undo.
 - Timestamp conversion for seconds / milliseconds, date-time values, UTC offsets, and batches.
 - Light / dark appearance with amber / blue-gray themes, image thumbnail previews, and a Ctrl+P preview drawer.
 - Manual history backup and restore, with a safety backup created before restoration.

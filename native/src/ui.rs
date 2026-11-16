@@ -35,6 +35,8 @@ mod calculator_ui;
 mod json_parser;
 mod json_ui;
 mod json_view;
+#[cfg(windows)]
+mod keyboard_feedback;
 mod launcher_ui;
 mod timestamp_ui;
 
@@ -198,7 +200,7 @@ impl SettingsSection {
     fn keywords(self) -> &'static str {
         match self {
             SettingsSection::General => {
-                "通用 开机自启 外观 主题 浅色 深色 蓝灰 琥珀 记录剪贴板 暂停"
+                "通用 开机自启 外观 主题 浅色 深色 蓝灰 琥珀 记录剪贴板 暂停 键盘反馈 提示音 声音 震动 静音"
             }
             SettingsSection::Clipboard => {
                 "剪贴板 采集 记录图片 跳过疑似密钥 历史上限 保留天数 JSON 历史 排除应用 分组"
@@ -2771,6 +2773,8 @@ impl App {
             self.registered = register_available(&self.hotkeys, &old).0;
         } else {
             self.settings = next;
+            #[cfg(windows)]
+            keyboard_feedback::set_mode(self.settings.keyboard_feedback);
             self.hotkey_error.clear();
             self.launcher
                 .settings_changed(launcher_scope_changed, launcher_rules_changed);
@@ -2995,7 +2999,15 @@ impl eframe::App for App {
         #[cfg(windows)]
         if let Ok(handle) = frame.window_handle() {
             if let RawWindowHandle::Win32(h) = handle.as_raw() {
-                self.owner = h.hwnd.get() as usize;
+                let owner = h.hwnd.get() as usize;
+                if self.owner != owner {
+                    self.owner = owner;
+                    if let Err(error) =
+                        keyboard_feedback::install(owner, self.settings.keyboard_feedback)
+                    {
+                        self.backend.report(Err(error));
+                    }
+                }
             }
         }
         #[cfg(target_os = "macos")]
@@ -3106,6 +3118,8 @@ impl eframe::App for App {
         if !self.backend.visible.load(Ordering::Relaxed) {
             return;
         }
+        #[cfg(windows)]
+        keyboard_feedback::paint(ctx, palette(self.dark, self.theme).accent, APP_CORNER_RADIUS);
         if !self.launcher.active {
             resize_border(ctx);
         }
@@ -4106,7 +4120,7 @@ impl App {
                                                     ui.label(
                                                         RichText::new(match self.settings_section {
                                                             SettingsSection::General => {
-                                                                "启动、外观与记录开关"
+                                                                "启动、外观、反馈与记录开关"
                                                             }
                                                             SettingsSection::Clipboard => {
                                                                 "采集策略与历史保留"
@@ -4145,6 +4159,34 @@ impl App {
                                             ui.add_space(16.);
                                             match self.settings_section {
                             SettingsSection::General => {
+                                #[cfg(windows)]
+                                settings_card(ui, &p, "反馈", |ui| {
+                                    setting_row(
+                                        ui,
+                                        &p,
+                                        "键盘提示",
+                                        "Clibo 窗口内 Alt 组合键的反馈方式",
+                                        |ui| {
+                                            let mode = &mut self.settings.keyboard_feedback;
+                                            egui::ComboBox::from_id_salt("keyboard-feedback-mode")
+                                                .width(96.)
+                                                .selected_text(mode.label())
+                                                .show_ui(ui, |ui| {
+                                                    for option in [
+                                                        KeyboardFeedback::SystemSound,
+                                                        KeyboardFeedback::Shake,
+                                                        KeyboardFeedback::Silent,
+                                                    ] {
+                                                        if ui.selectable_value(mode, option, option.label()).clicked()
+                                                            && option == KeyboardFeedback::Shake
+                                                        {
+                                                            keyboard_feedback::preview(ui.ctx());
+                                                        }
+                                                    }
+                                                });
+                                        },
+                                    );
+                                });
                                 settings_card(ui, &p, "启动与外观", |ui| {
                                     #[cfg(windows)]
                                     {

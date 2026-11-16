@@ -79,6 +79,15 @@ impl LauncherSearchPrefixes {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyboardFeedback {
+    #[default]
+    SystemSound,
+    Shake,
+    Silent,
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
@@ -101,6 +110,7 @@ pub struct Settings {
     pub json_hotkey: String,
     pub timestamp_hotkey: String,
     pub autostart: bool,
+    pub keyboard_feedback: KeyboardFeedback,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -139,6 +149,7 @@ impl Default for Settings {
             json_hotkey: String::new(),
             timestamp_hotkey: String::new(),
             autostart: false,
+            keyboard_feedback: KeyboardFeedback::default(),
         }
     }
 }
@@ -318,11 +329,14 @@ mod tests {
         assert_eq!(settings.queue_hotkey, "Ctrl+Alt+Q");
         assert_eq!(settings.find_hotkey, "Ctrl+F");
         assert_eq!(settings.json_history_max_items, 100);
+        assert_eq!(settings.keyboard_feedback, KeyboardFeedback::SystemSound);
         let mut custom = settings;
         custom.find_hotkey = "Ctrl+Shift+F".into();
+        custom.keyboard_feedback = KeyboardFeedback::Shake;
         let restored: Settings =
             serde_json::from_str(&serde_json::to_string(&custom).unwrap()).unwrap();
         assert_eq!(restored.find_hotkey, "Ctrl+Shift+F");
+        assert_eq!(restored.keyboard_feedback, KeyboardFeedback::Shake);
     }
     #[test]
     fn legacy_saved_queues_field_is_ignored() {

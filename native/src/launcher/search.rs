@@ -101,6 +101,13 @@ pub fn score(name: &str, path: &str, query: &str) -> Option<i64> {
     score_with_pinyin(name, path, query, &pinyin_keys(name))
 }
 
+fn app_alias_score(kind: Kind, name: &str, query: &str) -> Option<i64> {
+    (kind == Kind::App
+        && matches!(query.trim(), "vs" | "vsc" | "vscode" | "vs code")
+        && matches!(name, "visual studio code" | "vs code" | "vscode"))
+    .then_some(1500)
+}
+
 fn score_with_pinyin(
     name: &str,
     path: &str,
@@ -430,11 +437,12 @@ pub fn search_with_prefixes(
         if mode == "sys" || mode == "bm" {
             continue;
         }
-        if let Some(s) = score(
-            &entry.name.to_lowercase(),
-            &entry.target.to_lowercase(),
-            query,
-        ) {
+        let name = entry.name.to_lowercase();
+        let match_score = (mode != "file")
+            .then(|| app_alias_score(kind, &name, query))
+            .flatten()
+            .or_else(|| score(&name, &entry.target.to_lowercase(), query));
+        if let Some(s) = match_score {
             result.rows.push(Row::entry(
                 entry.clone(),
                 kind,
@@ -469,7 +477,9 @@ pub fn search_with_prefixes(
         {
             continue;
         }
-        if let Some(s) = score_with_pinyin(name_lower, target_lower, query, pinyin) {
+        let match_score = app_alias_score(*kind, name_lower, query)
+            .or_else(|| score_with_pinyin(name_lower, target_lower, query, pinyin));
+        if let Some(s) = match_score {
             let boost = if *kind == Kind::App { 40 } else { 0 };
             result.rows.push(Row::entry(
                 entry.clone(),
@@ -729,6 +739,52 @@ mod tests {
         assert!(score("visual studio", "", "vs").unwrap() < score("vs code", "", "vs").unwrap());
         assert!(score("other", "", "vsc").is_none());
     }
+
+    #[test]
+    fn vscode_aliases_rank_the_editor_above_visual_studio_and_files() {
+        let editor = Entry {
+            name: "Visual Studio Code".into(),
+            target: "C:/Apps/Visual Studio Code.lnk".into(),
+        };
+        let studio = Entry {
+            name: "Visual Studio 2022".into(),
+            target: "C:/Apps/Visual Studio 2022.lnk".into(),
+        };
+        let catalog = Catalog {
+            items: vec![
+                Indexed::new(studio.clone(), Kind::App, "应用"),
+                Indexed::new(editor.clone(), Kind::App, "应用"),
+                Indexed::new(
+                    Entry {
+                        name: editor.name.clone(),
+                        target: "C:/Docs/notes.txt".into(),
+                    },
+                    Kind::File,
+                    "文件",
+                ),
+            ],
+            ..Catalog::default()
+        };
+        for query in ["vs", "VSC", "vscode", "vs code", "app VS "] {
+            let results = search(&catalog, &[], std::slice::from_ref(&studio.target), query);
+            assert_eq!(
+                results.rows[0].action,
+                Action::Open(editor.clone()),
+                "{query}"
+            );
+        }
+        let files = search(&catalog, &[], &[], "file vscode").rows;
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].kind, Kind::File);
+        assert_eq!(
+            files[0].score,
+            score("visual studio code", "c:/docs/notes.txt", "vscode").unwrap()
+        );
+        assert!(search(&Catalog::default(), &[], &[], "app vs")
+            .rows
+            .is_empty());
+    }
+
     #[test]
     fn empty_category_prefix_and_recent_order() {
         let first = Entry {

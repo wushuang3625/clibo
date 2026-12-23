@@ -63,9 +63,9 @@ impl JsonPage {
         if self.source.trim().is_empty() {
             return;
         }
-        match super::json_parser::parse(&self.source) {
-            Ok(mut value) => {
-                self.compatible = serde_json::from_str::<Value>(&self.source).is_err();
+        match super::json_parser::parse_with_mode(&self.source) {
+            Ok((mut value, compatible)) => {
+                self.compatible = compatible;
                 if !self.preserve_strings {
                     self.expanded = super::json_parser::expand(&mut value, 0);
                 }

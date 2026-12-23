@@ -133,6 +133,9 @@ pub fn launch_as(entry: &Entry, admin: bool) -> Result<(), String> {
     entry.validate()?;
     #[cfg(windows)]
     {
+        if Path::new(&entry.target).is_dir() {
+            return windows::open_directory(&entry.target);
+        }
         if is_app_reference(&entry.target) {
             return windows::activate_app(&entry.target);
         }

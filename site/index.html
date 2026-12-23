@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="amber" data-mode="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clibo — 原生本地剪贴板与效率工作台</title>
+  <meta name="description" content="Clibo 是一款基于 Rust + egui 构建的原生本地剪贴板管理工具。Windows 便携版解压即用，本地 DPAPI 加密，内置启动器、JSON 工作页、即时计算器与时间戳转换。">
+  <meta name="theme-color" content="#F1EDE4" id="meta-theme-color">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Clibo — 原生本地剪贴板与效率工作台">
+  <meta property="og:description" content="Rust + egui 构建，无需 Node 或 WebView。本地加密存储剪贴板历史，集成启动器、JSON 工作页、计算器与时间戳转换。">
+  <meta property="og:url" content="https://wushuang3625.github.io/clibo/">
+  <meta property="og:image" content="https://wushuang3625.github.io/clibo/assets/clipboard.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Clibo — 原生本地剪贴板与效率工作台">
+  <meta name="twitter:description" content="轻量、快捷、注重隐私的 Rust 原生剪贴板管理工具，Windows 便携版解压即用。">
+  <meta name="twitter:image" content="https://wushuang3625.github.io/clibo/assets/clipboard.png">
+  <link rel="icon" type="image/png" href="assets/clibo.png">
+  <link rel="shortcut icon" href="assets/clibo.ico">
+  <link rel="apple-touch-icon" href="assets/clibo.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="a11y.skip">跳转到正文</a>
+
+  <header class="site-header" id="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="Clibo">
+        <img class="brand-icon" src="assets/clibo.png" alt="Clibo" width="28" height="28">
+        <span class="brand-name">Clibo</span>
+        <span class="brand-version" id="nav-version">v0.6.1</span>
+      </a>
+
+      <nav class="main-nav" aria-label="主导航" data-i18n-aria="nav.aria">
+        <a href="#features" data-nav="features" data-i18n="nav.features">功能</a>
+        <a href="#launcher" data-nav="launcher" data-i18n="nav.launcher">启动器</a>
+        <a href="#gallery" data-nav="gallery" data-i18n="nav.gallery">预览</a>
+        <a href="#privacy" data-nav="privacy" data-i18n="nav.privacy">隐私</a>
+        <a href="#download" data-nav="download" data-i18n="nav.download">下载</a>
+        <a href="#releases" data-nav="releases" data-i18n="nav.releases">更新</a>
+      </nav>
+
+      <div class="header-controls">
+        <div class="segmented palette-switch" role="group" aria-label="主题色" data-i18n-aria="ctrl.palette">
+          <button type="button" class="palette-btn is-active" data-set-theme="amber" title="琥珀主题" data-i18n-title="ctrl.amber" aria-label="琥珀主题" data-i18n-aria="ctrl.amber">
+            <span class="swatch swatch-amber" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="palette-btn" data-set-theme="blue" title="蓝灰主题" data-i18n-title="ctrl.blue" aria-label="蓝灰主题" data-i18n-aria="ctrl.blue">
+            <span class="swatch swatch-blue" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <button type="button" class="icon-btn" id="mode-toggle" title="切换深浅色" data-i18n-title="ctrl.mode" aria-label="切换深浅色" data-i18n-aria="ctrl.mode">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+
+        <button type="button" class="lang-btn" id="lang-toggle" aria-label="Switch language">EN</button>
+
+        <a class="icon-btn github-link" href="https://github.com/wushuang3625/clibo" target="_blank" rel="noopener noreferrer" title="GitHub" aria-label="GitHub 仓库" data-i18n-aria="ctrl.github">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5A11.5 11.5 0 0 0 .5 12a11.5 11.5 0 0 0 7.86 10.92c.58.11.79-.25.79-.55v-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.95 10.95 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.23 2.75.11 3.04.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.55A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5Z"></path>
+          </svg>
+        </a>
+
+        <button type="button" class="icon-btn mobile-menu-btn" id="mobile-menu-btn" aria-expanded="false" aria-controls="mobile-nav" aria-label="展开菜单" data-i18n-aria="ctrl.menu">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-nav" id="mobile-nav" hidden>
+      <a href="#features" data-i18n="nav.features">功能</a>
+      <a href="#launcher" data-i18n="nav.launcher">启动器</a>
+      <a href="#gallery" data-i18n="nav.gallery">预览</a>
+      <a href="#privacy" data-i18n="nav.privacy">隐私</a>
+      <a href="#download" data-i18n="nav.download">下载</a>
+      <a href="#releases" data-i18n="nav.releases">更新</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span data-i18n="hero.badge">Rust + egui · Windows 原生便携版 · MIT 开源</span>
+          </div>
+
+          <h1 class="hero-title" data-i18n-html="hero.title">
+            快捷、轻量、纯本地的<br><span>剪贴板与效率工作台</span>
+          </h1>
+
+          <p class="hero-desc" data-i18n="hero.desc">
+            无需 Node、WebView 或安装器，解压即用。数据保存在本地加密库，集成剪贴板历史、启动器、JSON 工作页、计算器与时间戳转换。
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" id="hero-download-btn" href="https://github.com/wushuang3625/clibo/releases/download/v0.6.1/Clibo-0.6.1-windows-x64.zip" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12"></path>
+                <path d="m7 10 5 5 5-5"></path>
+                <path d="M4 20h16"></path>
+              </svg>
+              <span data-i18n="hero.cta">下载 Windows x64 便携版</span>
+            </a>
+
+            <a class="btn btn-secondary" href="https://github.com/wushuang3625/clibo" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m9 18-6-6 6-6"></path>
+                <path d="m15 6 6 6-6 6"></path>
+              </svg>
+              <span data-i18n="hero.source">查看源码</span>
+            </a>
+          </div>
+
+          <div class="hero-meta">
+            <span id="hero-release-meta">v0.6.1 · 4.5 MB ZIP · 解压即运行 Clibo.exe</span>
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <a href="#download" data-i18n="hero.checksum">SHA256 校验</a>
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <a href="https://github.com/wushuang3625/clibo/releases" target="_blank" rel="noopener noreferrer" data-i18n="hero.releases">全部版本</a>
+          </div>
+
+          <div class="shortcut-strip" aria-label="核心快捷键" data-i18n-aria="hero.shortcutsAria">
+            <span class="shortcut-item"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>V</kbd> <em data-i18n="hero.sc1">呼出面板</em></span>
+            <span class="shortcut-item"><kbd>Alt</kbd><kbd>S</kbd> <em data-i18n="hero.sc2">启动器</em></span>
+            <span class="shortcut-item"><kbd>&gt;</kbd> <em data-i18n="hero.sc3">工具命令</em></span>
+            <span class="shortcut-item"><kbd>=</kbd> <em data-i18n="hero.sc4">即时计算</em></span>
+            <span class="shortcut-item"><kbd>Ctrl</kbd><kbd>P</kbd> <em data-i18n="hero.sc5">预览抽屉</em></span>
+          </div>
+        </div>
+
+        <div class="hero-stage">
+          <div class="showcase-window">
+            <div class="window-chrome">
+              <div class="window-title-group">
+                <img src="assets/clibo.png" alt="" width="16" height="16">
+                <span class="window-title" id="showcase-title">剪贴板历史</span>
+                <span class="window-hotkey" id="showcase-hotkey">Ctrl + Shift + V</span>
+              </div>
+              <div class="window-chrome-actions">
+                <button type="button" class="window-action-btn" id="stage-prev" aria-label="上一张" title="上一张" data-i18n-aria="gallery.prev" data-i18n-title="gallery.prev">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m15 18-6-6 6-6"></path>
+                  </svg>
+                </button>
+                <span class="window-counter" id="showcase-counter">1 / 6</span>
+                <button type="button" class="window-action-btn" id="stage-next" aria-label="下一张" title="下一张" data-i18n-aria="gallery.next" data-i18n-title="gallery.next">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m9 18 6-6-6-6"></path>
+                  </svg>
+                </button>
+                <button type="button" class="window-action-btn" id="showcase-expand" title="放大预览" data-i18n-title="gallery.zoom" aria-label="放大预览" data-i18n-aria="gallery.zoom">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="showcase-viewport">
+              <img class="showcase-img" id="showcase-img" src="assets/clipboard.png" alt="Clibo 剪贴板历史界面" width="780" height="580">
+            </div>
+
+            <div class="showcase-caption">
+              <p id="showcase-desc">支持文字、链接与 PNG / DIB 图片历史，中文子串搜索、分组、备注与队列粘贴。</p>
+            </div>
+          </div>
+
+          <div class="showcase-tabs" role="tablist" aria-label="界面视图切换" data-i18n-aria="showcase.tabsAria" id="showcase-tabs"></div>
+          <p class="dark-note" data-i18n="showcase.themeNote">展示图为原生琥珀浅色主题实拍；应用内置琥珀 / 蓝灰双主题与深浅外观。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="metrics-band" aria-label="核心指标" data-i18n-aria="metrics.aria">
+      <div class="container metrics-grid">
+        <div class="metric-card">
+          <strong id="metric-size">4.5 MB</strong>
+          <span data-i18n="metrics.size">Windows 便携版压缩包，解压即用</span>
+        </div>
+        <div class="metric-card">
+          <strong>0</strong>
+          <span data-i18n="metrics.runtime">Node / WebView / 外部运行时依赖</span>
+        </div>
+        <div class="metric-card">
+          <strong>100%</strong>
+          <span data-i18n="metrics.local">本地处理与加密，不上传剪贴板</span>
+        </div>
+        <div class="metric-card">
+          <strong data-i18n="metrics.suiteValue">5 合 1</strong>
+          <span data-i18n="metrics.suite">历史 · 启动器 · JSON · 计算 · 时间戳</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker" data-i18n="features.kicker">核心能力</span>
+          <h2 data-i18n="features.title">把高频小动作，收进一个顺手的原生面板</h2>
+          <p data-i18n="features.desc">所有界面均由 Rust + egui 直接绘制，响应轻快，聚焦日常复制、检索、转换与启动场景。</p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card bento-wide reveal">
+            <div class="bento-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="8" y="2" width="8" height="4" rx="1"></rect>
+                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+                <path d="M9 12h6M9 16h4"></path>
+              </svg>
+            </div>
+            <div class="bento-tag" data-i18n="f1.tag">剪贴板历史</div>
+            <h3 data-i18n="f1.title">记录、筛选、排队粘贴，一次到位</h3>
+            <p data-i18n="f1.desc">保存文字、链接以及 PNG / DIB 图片历史。提供中文子串搜索、类型筛选、收藏、备注与分组，并支持队列排序、逐条粘贴、合并粘贴和队列恢复。</p>
+            <div class="feature-pills">
+              <span data-i18n="f1.p1">文字 / 链接 / 图片</span>
+              <span data-i18n="f1.p2">去空白 / 合并空行</span>
+              <span data-i18n="f1.p3">大小写转换</span>
+              <span data-i18n="f1.p4">Ctrl+P 预览抽屉</span>
+            </div>
+            <div class="mini-preview">
+              <div class="mini-row is-selected">
+                <span class="mini-kind">TXT</span>
+                <span class="mini-text" data-i18n="f1.demo1">SELECT 用户名称 FROM accounts WHERE enabled = true;</span>
+                <span class="mini-hint">↵</span>
+              </div>
+              <div class="mini-row">
+                <span class="mini-kind">URL</span>
+                <span class="mini-text">https://github.com/wushuang3625/clibo</span>
+                <span class="mini-hint" data-i18n="f1.demoMeta">收藏</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card bento-wide reveal">
+            <div class="bento-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1"></path>
+                <path d="M16 3h1a2 2 0 0 1 2 2v5a2 2 0 0 0 2 2 2 2 0 0 0-2 2v5a2 2 0 0 1-2 2h-1"></path>
+              </svg>
+            </div>
+            <div class="bento-tag" data-i18n="f2.tag">JSON 工作页</div>
+            <h3 data-i18n="f2.title">粘贴即校验，树形浏览嵌套字段</h3>
+            <p data-i18n="f2.desc">内置双栏 JSON 工作页，编辑后自动校验语法并统计字段数、体积与耗时。支持全部展开 / 折叠、忽略大小写字段检索，以及格式化 / 压缩结果一键复制。</p>
+            <div class="mini-code" aria-hidden="true">
+              <code><span class="c-brace">{</span> <span class="c-key">"event"</span>: <span class="c-str">"clipboard.exported"</span>, <span class="c-key">"local"</span>: <span class="c-bool">true</span>, <span class="c-key">"ms"</span>: <span class="c-num">0.1</span> <span class="c-brace">}</span></code>
+            </div>
+            <div class="feature-pills">
+              <span data-i18n="f2.p1">自动校验</span>
+              <span data-i18n="f2.p2">树形展开 / 折叠</span>
+              <span data-i18n="f2.p3">嵌套字段搜索</span>
+              <span data-i18n="f2.p4">压缩复制</span>
+            </div>
+          </article>
+
+          <article class="bento-card reveal">
+            <div class="bento-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="2" width="16" height="20" rx="2"></rect>
+                <path d="M8 6h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"></path>
+              </svg>
+            </div>
+            <div class="bento-tag" data-i18n="f3.tag">临时计算器</div>
+            <h3 data-i18n="f3.title">输入 = 立刻开算</h3>
+            <p data-i18n="f3.desc">支持千分位（如 8,007.00）与科学计数法（1.2e-3），自动列出最近复制的数字便于点按插入、连续四则运算和撤销上一步。</p>
+          </article>
+
+          <article class="bento-card reveal">
+            <div class="bento-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"></circle>
+                <path d="M12 7v5l3 2"></path>
+              </svg>
+            </div>
+            <div class="bento-tag" data-i18n="f4.tag">时间戳转换</div>
+            <h3 data-i18n="f4.title">秒 / 毫秒与时区互转</h3>
+            <p data-i18n="f4.desc">实时展示当前时间戳，支持秒与毫秒切换、日期时间双向转换、UTC 与北京固定偏移，以及批量转换视图。</p>
+          </article>
+
+          <article class="bento-card reveal">
+            <div class="bento-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="6" width="20" height="12" rx="2"></rect>
+                <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"></path>
+              </svg>
+            </div>
+            <div class="bento-tag" data-i18n="f5.tag">原生体验</div>
+            <h3 data-i18n="f5.title">键盘优先，不打扰视线</h3>
+            <p data-i18n="f5.desc">全局与面板内快捷键可自定义，支持系统托盘、固定面板、失焦隐藏、单实例以及无需管理员权限的 Windows 登录自启。</p>
+          </article>
+
+          <article class="bento-card reveal">
+            <div class="bento-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"></circle>
+                <path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" fill-opacity="0.18"></path>
+              </svg>
+            </div>
+            <div class="bento-tag" data-i18n="f6.tag">主题与备份</div>
+            <h3 data-i18n="f6.title">双色主题与安全回滚</h3>
+            <p data-i18n="f6.desc">提供琥珀 / 蓝灰两套配色与深浅外观，点击本页右上角即可预览。支持历史手动备份与恢复，恢复前自动创建安全快照。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tinted" id="launcher">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker" data-i18n="launcher.kicker">原生启动器 · Alt + S</span>
+          <h2 data-i18n="launcher.title">不依赖第三方插件环境的轻量启动器</h2>
+          <p data-i18n="launcher.desc">按 Alt + S 呼出悬浮搜索框，搜索应用、微软商店应用、文件、浏览器书签、系统操作与网页。支持英文模糊匹配、中文子串与拼音首字母。</p>
+        </div>
+
+        <div class="launcher-layout reveal">
+          <div class="launcher-demo-card">
+            <div class="demo-badge-row">
+              <span class="demo-label" data-i18n="launcher.demoLabel">交互式命令演示（纯本地模拟）</span>
+              <span class="demo-hotkey"><kbd>Alt</kbd><kbd>S</kbd></span>
+            </div>
+
+            <div class="launcher-input-wrap">
+              <svg class="launcher-search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7"></circle>
+                <path d="m20 20-3.5-3.5"></path>
+              </svg>
+              <input
+                type="text"
+                id="launcher-input"
+                autocomplete="off"
+                spellcheck="false"
+                value="= 128*3+56"
+                placeholder="输入应用名、file、bm、g、>、sys 或算式..."
+                data-i18n-placeholder="launcher.placeholder"
+                aria-label="启动器模拟搜索框"
+                data-i18n-aria="launcher.inputAria"
+              >
+              <button type="button" class="launcher-clear-btn" id="launcher-clear" title="清空" data-i18n-title="launcher.clear" aria-label="清空" data-i18n-aria="launcher.clear">×</button>
+            </div>
+
+            <div class="launcher-presets" id="launcher-presets" role="group" aria-label="示例指令" data-i18n-aria="launcher.presetsAria">
+              <button type="button" class="preset-chip is-active" data-query="= 128*3+56">= 128*3+56</button>
+              <button type="button" class="preset-chip" data-query="wx">wx</button>
+              <button type="button" class="preset-chip" data-query="app code">app code</button>
+              <button type="button" class="preset-chip" data-query="file report">file report</button>
+              <button type="button" class="preset-chip" data-query="bm rust">bm rust</button>
+              <button type="button" class="preset-chip" data-query="g egui">g egui</button>
+              <button type="button" class="preset-chip" data-query="> ">&gt; </button>
+              <button type="button" class="preset-chip" data-query="sys ">sys</button>
+            </div>
+
+            <ul class="launcher-results" id="launcher-results" role="listbox" aria-label="模拟结果" data-i18n-aria="launcher.resultsAria"></ul>
+
+            <div class="launcher-footer-bar">
+              <span id="launcher-count">1 条结果</span>
+              <span class="launcher-hints">
+                <span><kbd>↑</kbd><kbd>↓</kbd> <em data-i18n="launcher.hintSelect">选择</em></span>
+                <span><kbd>Enter</kbd> <em data-i18n="launcher.hintRun">执行 / 复制</em></span>
+                <span><kbd>Ctrl</kbd><kbd>I</kbd> <em data-i18n="launcher.hintManage">管理</em></span>
+              </span>
+            </div>
+          </div>
+
+          <div class="command-ref-card">
+            <h3 data-i18n="launcher.refTitle">命令前缀速查</h3>
+            <div class="command-table">
+              <div class="cmd-row"><code>app</code><span data-i18n="cmd.app">仅搜索开始菜单与商店应用</span></div>
+              <div class="cmd-row"><code>file</code><span data-i18n="cmd.file">搜索文件/文件夹，可选合并 Everything (es.exe)</span></div>
+              <div class="cmd-row"><code>~ / %VAR%</code><span data-i18n="cmd.path">展开完整路径或列出匹配子项</span></div>
+              <div class="cmd-row"><code>bm</code><span data-i18n="cmd.bm">搜索 Chrome、Edge、Brave、Firefox 本地书签</span></div>
+              <div class="cmd-row"><code>g / b / bd</code><span data-i18n="cmd.web">Google / Bing / 百度搜索（执行后才打开浏览器）</span></div>
+              <div class="cmd-row"><code>= 12*3</code><span data-i18n="cmd.calc">本地算式求值，Enter 复制结果</span></div>
+              <div class="cmd-row"><code>&gt; / 》</code><span data-i18n="cmd.tool">仅列出 Clibo 内置工具与刷新索引</span></div>
+              <div class="cmd-row"><code>sys</code><span data-i18n="cmd.sys">Windows 设置、任务管理器、回收站、锁屏、关机与重启</span></div>
+            </div>
+            <p class="command-note" data-i18n="launcher.note">
+              默认索引桌面、文档与下载目录（可自定义至多 20 个目录，按 F5 刷新）。Ctrl+Enter 打开所在文件夹，Ctrl+Shift+Enter 以管理员身份启动；关机与重启操作会再次确认。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="gallery">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker" data-i18n="gallery.kicker">原生界面</span>
+          <h2 data-i18n="gallery.title">六大工作视图，风格高度统一</h2>
+          <p data-i18n="gallery.desc">点击任意截图放大浏览，支持方向键切换与 Esc 关闭。</p>
+        </div>
+
+        <div class="gallery-grid" id="gallery-grid"></div>
+      </div>
+    </section>
+
+    <section class="section section-tinted" id="privacy">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker" data-i18n="privacy.kicker">数据与隐私</span>
+          <h2 data-i18n="privacy.title">剪贴板里往往有敏感信息，所以它只留在你的电脑上</h2>
+          <p data-i18n="privacy.desc">没有账号体系，没有云端同步，也不上传任何剪贴板正文、图片或搜索记录。</p>
+        </div>
+
+        <div class="privacy-grid">
+          <div class="privacy-card reveal">
+            <h3 data-i18n="privacy.encTitle">本机静态加密</h3>
+            <ul class="check-list">
+              <li data-i18n="privacy.e1">Windows 使用系统 DPAPI 加密剪贴板正文、来源、图片与设置。</li>
+              <li data-i18n="privacy.e2">macOS 使用 AES-256-GCM 配合系统钥匙串保护本地数据。</li>
+              <li data-i18n="privacy.e3">恢复备份前自动生成安全快照；正文、分组或图片无法解密时自动回滚。</li>
+              <li data-i18n="privacy.e4">界面主题与预览状态单独存储在 ui-state.json。</li>
+            </ul>
+          </div>
+
+          <div class="privacy-card reveal">
+            <h3 data-i18n="privacy.pathTitle">默认数据目录</h3>
+            <div class="path-box">
+              <div class="path-label">Windows</div>
+              <div class="copy-line">
+                <code>%LOCALAPPDATA%\local.clibo.native\history.db</code>
+                <button type="button" class="copy-btn" data-copy="%LOCALAPPDATA%\local.clibo.native\history.db" data-i18n="btn.copy">复制</button>
+              </div>
+            </div>
+            <div class="path-box">
+              <div class="path-label">macOS</div>
+              <div class="copy-line">
+                <code>~/Library/Application Support/local.clibo.native/history.db</code>
+                <button type="button" class="copy-btn" data-copy="~/Library/Application Support/local.clibo.native/history.db" data-i18n="btn.copy">复制</button>
+              </div>
+            </div>
+            <div class="path-box">
+              <div class="path-label" data-i18n="privacy.customDir">独立测试 / 演示目录</div>
+              <div class="copy-line">
+                <code>$env:CLIBO_DATA_DIR = "D:\CliboTestData"</code>
+                <button type="button" class="copy-btn" data-copy='$env:CLIBO_DATA_DIR = "D:\CliboTestData"' data-i18n="btn.copy">复制</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="privacy-card reveal">
+            <h3 data-i18n="privacy.platformTitle">当前平台与边界</h3>
+            <div class="platform-status-list">
+              <div class="platform-item">
+                <span class="status-pill is-ready" data-i18n="privacy.ready">已发布</span>
+                <div>
+                  <strong>Windows x64</strong>
+                  <p data-i18n="privacy.winDesc">提供免安装便携版 ZIP 与 SHA256 校验文件。</p>
+                </div>
+              </div>
+              <div class="platform-item">
+                <span class="status-pill is-wip" data-i18n="privacy.wip">开发中</span>
+                <div>
+                  <strong>macOS</strong>
+                  <p data-i18n="privacy.macDesc">已包含原生适配代码与 CI 检查，尚未提供 .app 打包、签名和实机验收版本。</p>
+                </div>
+              </div>
+            </div>
+            <p class="boundary-note" data-i18n="privacy.boundary">当前没有安装器、自动更新和代码签名；请仅从官方 GitHub Releases 下载并核对 SHA256。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="download">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker" data-i18n="download.kicker">获取 Clibo</span>
+          <h2 data-i18n="download.title">下载便携版，或从源码构建</h2>
+          <p data-i18n="download.desc">解压即运行 Clibo.exe，不需要管理员权限，也不依赖任何前端运行时。</p>
+        </div>
+
+        <div class="download-layout reveal">
+          <div class="download-card">
+            <div class="download-top">
+              <div>
+                <div class="download-badge" id="dl-badge" data-i18n="download.latestBadge">最新正式版</div>
+                <h3 id="dl-title">Clibo 0.6.1</h3>
+                <p id="dl-meta">Windows x64 便携版 · 2026-10-09 · 4.5 MB</p>
+              </div>
+              <img class="download-logo" src="assets/clibo.png" alt="Clibo" width="52" height="52">
+            </div>
+
+            <div class="download-actions">
+              <a class="btn btn-primary btn-lg" id="dl-zip-link" href="https://github.com/wushuang3625/clibo/releases/download/v0.6.1/Clibo-0.6.1-windows-x64.zip" target="_blank" rel="noopener noreferrer">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v12"></path>
+                  <path d="m7 10 5 5 5-5"></path>
+                  <path d="M4 20h16"></path>
+                </svg>
+                <span id="dl-zip-label">下载 Clibo-0.6.1-windows-x64.zip</span>
+              </a>
+              <a class="btn btn-secondary" id="dl-sha-link" href="https://github.com/wushuang3625/clibo/releases/download/v0.6.1/Clibo-0.6.1-windows-x64.zip.sha256" target="_blank" rel="noopener noreferrer" data-i18n="download.shaFile">下载 .sha256 文件</a>
+            </div>
+
+            <div class="sha-box">
+              <span class="sha-label">SHA256</span>
+              <code id="dl-sha-value">054cfc68ded5db080c017ee6fab85a1ef012d026b344a779b2291bef1c5b2218</code>
+              <button type="button" class="copy-btn" id="dl-sha-copy" data-copy="054cfc68ded5db080c017ee6fab85a1ef012d026b344a779b2291bef1c5b2218" data-i18n="btn.copy">复制</button>
+            </div>
+
+            <div class="quickstart-steps">
+              <h4 data-i18n="qs.title">快速上手</h4>
+              <ol>
+                <li data-i18n="qs.s1">解压下载的压缩包，直接运行 Clibo.exe。</li>
+                <li data-i18n="qs.s2">点击「记录中」开始采集文字、链接与图片。</li>
+                <li data-i18n="qs.s3">按 Ctrl + Shift + V 呼出面板，Enter 粘贴，Shift + Enter 仅复制。</li>
+                <li data-i18n="qs.s4">按 Alt + S 呼出启动器，输入 > 进入工具命令模式，或在偏好设置中开启开机自启。</li>
+              </ol>
+            </div>
+          </div>
+
+          <div class="build-card">
+            <h3 data-i18n="build.title">从源码构建</h3>
+            <p data-i18n="build.desc">仓库通过 rust-toolchain.toml 固定 Rust 1.95.0。Windows 需安装 Visual Studio C++ Build Tools，macOS 需安装 Xcode Command Line Tools。</p>
+
+            <div class="code-block">
+              <div class="code-head">
+                <span data-i18n="build.checkLabel">检查与构建</span>
+                <button type="button" class="copy-btn" data-copy-target="build-cmds" data-i18n="btn.copy">复制</button>
+              </div>
+              <pre id="build-cmds"><code>cargo fmt --check --manifest-path native/Cargo.toml
+cargo test --locked --manifest-path native/Cargo.toml
+cargo clippy --locked --manifest-path native/Cargo.toml -- -D warnings
+cargo build --release --locked --manifest-path native/Cargo.toml</code></pre>
+            </div>
+
+            <div class="code-block">
+              <div class="code-head">
+                <span data-i18n="build.exportLabel">导出 Windows 便携版（需 Node.js）</span>
+                <button type="button" class="copy-btn" data-copy-target="export-cmd" data-i18n="btn.copy">复制</button>
+              </div>
+              <pre id="export-cmd"><code>npm run native:build</code></pre>
+            </div>
+
+            <div class="repo-links">
+              <a href="https://github.com/wushuang3625/clibo/blob/main/README.md" target="_blank" rel="noopener noreferrer" data-i18n="build.readme">阅读完整 README</a>
+              <a href="https://github.com/wushuang3625/clibo/issues" target="_blank" rel="noopener noreferrer" data-i18n="build.issues">提交 Issue</a>
+              <a href="https://github.com/wushuang3625/clibo/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" data-i18n="build.license">MIT 许可证</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-tinted" id="releases">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="section-kicker" data-i18n="releases.kicker">版本演进</span>
+          <h2 data-i18n="releases.title">持续打磨的更新记录</h2>
+          <p data-i18n="releases.desc">已发布版本均可通过 GitHub Actions 自动构建、校验并附带 SHA256。</p>
+        </div>
+
+        <ol class="timeline reveal">
+          <li class="timeline-item is-preview">
+            <div class="timeline-dot" aria-hidden="true"></div>
+            <div class="timeline-content">
+              <div class="timeline-head">
+                <span class="release-tag is-preview">v0.6.2</span>
+                <span class="preview-pill" data-i18n="rel.previewLabel">源码预览 · 尚未发布</span>
+              </div>
+              <h3 data-i18n="rel.v062Title">批量工具、高级筛选、OCR 与自动备份</h3>
+              <p data-i18n="rel.v062Desc">支持 Ctrl/Shift 多选批量操作与 Alt+1~9 快捷粘贴、来源/日期/大小/正则筛选、文件路径列表记录、图片导出与按需 Windows OCR、文本/JSON 差异对比与 SQL 格式化、常用短语模板、暂停采集与可选定时自动备份。</p>
+            </div>
+          </li>
+
+          <li class="timeline-item">
+            <div class="timeline-dot is-latest" aria-hidden="true"></div>
+            <div class="timeline-content">
+              <div class="timeline-head">
+                <a class="release-tag" href="https://github.com/wushuang3625/clibo/releases/tag/v0.6.1" target="_blank" rel="noopener noreferrer">v0.6.1</a>
+                <time datetime="2026-10-09">2026-10-09</time>
+                <span class="latest-pill" data-i18n="rel.latestLabel">当前发布</span>
+              </div>
+              <h3 data-i18n="rel.v061Title">计算器数字格式增强与便携打包文档</h3>
+              <p data-i18n="rel.v061Desc">计算器支持识别 8,007.00、1.2e-3 等千分位与科学计数法数值，并拒绝错误分组；补充 Windows 便携版导出与打包 ZIP 说明。</p>
+            </div>
+          </li>
+
+          <li class="timeline-item">
+            <div class="timeline-dot" aria-hidden="true"></div>
+            <div class="timeline-content">
+              <div class="timeline-head">
+                <a class="release-tag" href="https://github.com/wushuang3625/clibo/releases/tag/v0.6.0" target="_blank" rel="noopener noreferrer">v0.6.0</a>
+                <time datetime="2026-09-21">2026-09-21</time>
+              </div>
+              <h3 data-i18n="rel.v060Title">原生启动器与商店应用发现</h3>
+              <p data-i18n="rel.v060Desc">新增 Alt + S 启动器、微软商店应用扫描与 32×32 图标提取、> 命令模式过滤、面板内自定义快捷键，以及 Windows 与 macOS CI 测试扩展。</p>
+            </div>
+          </li>
+
+          <li class="timeline-item">
+            <div class="timeline-dot" aria-hidden="true"></div>
+            <div class="timeline-content">
+              <div class="timeline-head">
+                <a class="release-tag" href="https://github.com/wushuang3625/clibo/releases/tag/v0.5.0" target="_blank" rel="noopener noreferrer">v0.5.0</a>
+                <time datetime="2026-09-14">2026-09-14</time>
+              </div>
+              <h3 data-i18n="rel.v050Title">时间戳工作页、登录自启与备份恢复</h3>
+              <p data-i18n="rel.v050Desc">加入秒 / 毫秒与固定 UTC 偏移转换、批量转换、无需管理员权限的 Windows 登录自启，以及带安全快照保护的历史手动备份与恢复。</p>
+            </div>
+          </li>
+
+          <li class="timeline-item">
+            <div class="timeline-dot" aria-hidden="true"></div>
+            <div class="timeline-content">
+              <div class="timeline-head">
+                <a class="release-tag" href="https://github.com/wushuang3625/clibo/releases/tag/v0.4.0" target="_blank" rel="noopener noreferrer">v0.4.0</a>
+                <time datetime="2026-09-09">2026-09-09</time>
+              </div>
+              <h3 data-i18n="rel.v040Title">Rust + egui 原生桌面预览版首发</h3>
+              <p data-i18n="rel.v040Desc">提供 Windows x64 无依赖便携版，支持文字、链接、图片历史、全局快捷键、队列粘贴、文字处理、临时计算器与 DPAPI 本地加密。</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/clibo.png" alt="Clibo" width="24" height="24">
+        <div>
+          <strong>Clibo</strong>
+          <p data-i18n="footer.desc">基于 Rust + egui 的原生本地剪贴板管理工具 · MIT 开源</p>
+        </div>
+      </div>
+
+      <div class="footer-links">
+        <a href="https://github.com/wushuang3625/clibo" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/wushuang3625/clibo/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/wushuang3625/clibo/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+        <a href="https://github.com/wushuang3625/clibo/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+        <a href="#top" data-i18n="footer.top">返回顶部 ↑</a>
+      </div>
+    </div>
+    <div class="container footer-bottom">
+      <span data-i18n="footer.note">本页面为纯静态 HTML / CSS / JS，托管于 GitHub Pages，不加载第三方追踪脚本。</span>
+    </div>
+  </footer>
+
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-modal="true" aria-labelledby="lightbox-title">
+    <div class="lightbox-backdrop" id="lightbox-backdrop"></div>
+    <div class="lightbox-panel">
+      <div class="lightbox-head">
+        <div>
+          <strong id="lightbox-title">剪贴板历史</strong>
+          <span id="lightbox-meta">1 / 6</span>
+        </div>
+        <button type="button" class="icon-btn" id="lightbox-close" aria-label="关闭预览" data-i18n-aria="gallery.close">×</button>
+      </div>
+      <div class="lightbox-body">
+        <button type="button" class="stage-nav stage-prev" id="lightbox-prev" aria-label="上一张" data-i18n-aria="gallery.prev">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 18-6-6 6-6"></path>
+          </svg>
+        </button>
+        <img id="lightbox-img" src="assets/clipboard.png" alt="">
+        <button type="button" class="stage-nav stage-next" id="lightbox-next" aria-label="下一张" data-i18n-aria="gallery.next">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m9 18 6-6-6-6"></path>
+          </svg>
+        </button>
+      </div>
+      <p class="lightbox-caption" id="lightbox-caption"></p>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

@@ -559,8 +559,10 @@ mod tests {
             calc.use_clipboard_number("2").unwrap();
             assert_eq!(calc.result().unwrap().full(), expected, "{mode:?}");
         }
-        let mut calc = Calculator::default();
-        calc.clipboard_mode = ClipboardMode::Add;
+        let mut calc = Calculator {
+            clipboard_mode: ClipboardMode::Add,
+            ..Default::default()
+        };
         calc.use_clipboard_number("12").unwrap();
         calc.use_clipboard_number("12").unwrap();
         assert_eq!(calc.result().unwrap().full(), "24");

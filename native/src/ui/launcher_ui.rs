@@ -32,6 +32,27 @@ impl Worker {
     fn new(ctx: &egui::Context) -> Self {
         let (tx, jobs) = mpsc::channel::<SearchJob>();
         let (done, rx) = mpsc::channel();
+        let (external_tx, external_rx) = mpsc::channel::<(u64, Results)>();
+        let external_done = done.clone();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            while let Ok(mut job) = external_rx.recv() {
+                while let Ok(newer) = external_rx.try_recv() {
+                    job = newer;
+                }
+                let (id, results) = job;
+                if external_done
+                    .send(SearchDone::Results(
+                        id,
+                        launcher::search::supplement(results),
+                    ))
+                    .is_err()
+                {
+                    break;
+                }
+                repaint.request_repaint();
+            }
+        });
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             #[cfg(windows)]
@@ -56,10 +77,14 @@ impl Worker {
                     .filter(|target| !launcher::is_web_url(target))
                     .map(str::to_owned)
                     .collect();
+                let extra = results.external.is_some().then(|| results.clone());
                 if done.send(SearchDone::Results(job.id, results)).is_err() {
                     break;
                 }
                 ctx.request_repaint();
+                if let Some(extra) = extra {
+                    let _ = external_tx.send((job.id, extra));
+                }
                 for target in targets {
                     if let Ok(newer) = jobs.try_recv() {
                         pending = Some(newer);
@@ -296,6 +321,13 @@ fn launcher_keys(ctx: &egui::Context, composing: &mut bool, blocked: bool) -> Ke
             enter: input.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
         }
     })
+}
+
+fn launcher_click_actions(target: Option<&str>, modifiers: egui::Modifiers) -> (bool, bool) {
+    let local = target.is_some_and(|target| !launcher::is_web_url(target));
+    let folder = modifiers.ctrl && !modifiers.shift && local;
+    let admin = modifiers.ctrl && modifiers.shift && local;
+    (folder, admin)
 }
 
 impl App {
@@ -547,6 +579,20 @@ impl App {
                                 .iter()
                                 .any(|row| row.target() == Some(target.as_str()))
                         });
+                        if !self.launcher.pending {
+                            if let Some(selected) = self
+                                .launcher
+                                .rows
+                                .get(self.launcher.selected)
+                                .and_then(Row::target)
+                            {
+                                self.launcher.selected = results
+                                    .rows
+                                    .iter()
+                                    .position(|row| row.target() == Some(selected))
+                                    .unwrap_or(0);
+                            }
+                        }
                         self.launcher.rows = results.rows;
                         self.launcher.search_note = results.note;
                         self.launcher.pending = false;
@@ -876,7 +922,10 @@ impl App {
                                 );
                                 if response.clicked() {
                                     self.launcher.selected = index;
-                                    execute = Some((row.clone(), false, false, false));
+                                    let modifiers = response.ctx.input(|input| input.modifiers);
+                                    let (folder, admin) =
+                                        launcher_click_actions(row.target(), modifiers);
+                                    execute = Some((row.clone(), folder, admin, false));
                                 }
                                 if active && (keys.down || keys.up) {
                                     response.scroll_to_me(Some(egui::Align::Center));
@@ -1162,6 +1211,27 @@ mod tests {
             assert!(!keys.admin);
         });
     }
+    #[test]
+    fn ctrl_click_matches_folder_and_admin_keyboard_actions() {
+        let folder = Some(r"E:\project\folder");
+        assert_eq!(
+            launcher_click_actions(folder, egui::Modifiers::CTRL),
+            (true, false)
+        );
+        assert_eq!(
+            launcher_click_actions(folder, egui::Modifiers::CTRL | egui::Modifiers::SHIFT),
+            (false, true)
+        );
+        assert_eq!(
+            launcher_click_actions(folder, egui::Modifiers::NONE),
+            (false, false)
+        );
+        assert_eq!(
+            launcher_click_actions(Some("https://example.com"), egui::Modifiers::CTRL),
+            (false, false)
+        );
+    }
+
     #[test]
     fn window_restore_is_once_and_uses_original_geometry() {
         let ctx = egui::Context::default();

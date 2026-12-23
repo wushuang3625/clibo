@@ -21,6 +21,7 @@ pub struct Store {
     pub settings: Settings,
     pub organizer: Organizer,
     pub recovery: Option<RecoveryReport>,
+    pub clipboard_sequence: u64,
 }
 
 pub struct ImageReader {
@@ -38,6 +39,48 @@ fn snapshot_db(db: &Connection, path: &Path, prefix: &str) -> Result<PathBuf, St
     Ok(backup)
 }
 
+pub fn automatic_backup(path: &Path, days: u32, keep: usize) -> Result<(), String> {
+    if days == 0 {
+        return Ok(());
+    }
+    let mut files = backup_files(path)?;
+    if files.last().is_none_or(|(time, _)| {
+        time.elapsed().unwrap_or_default().as_secs() >= 86400 * u64::from(days)
+    }) {
+        let db =
+            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(db_err)?;
+        let temp = snapshot_db(&db, path, "history.pending")?;
+        let ready = path.with_file_name(format!("history.auto-{}.db", uuid::Uuid::new_v4()));
+        std::fs::rename(temp, ready).map_err(|e| e.to_string())?;
+        files = backup_files(path)?;
+    }
+    let excess = files.len().saturating_sub(keep.clamp(1, 30));
+    for (_, p) in files.into_iter().take(excess) {
+        std::fs::remove_file(p).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+pub fn backup_files(path: &Path) -> Result<Vec<(std::time::SystemTime, PathBuf)>, String> {
+    let mut files = vec![];
+    for f in std::fs::read_dir(path.parent().ok_or("无数据目录")?)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
+        let name = f.file_name();
+        let name = name.to_string_lossy();
+        if name
+            .strip_prefix("history.auto-")
+            .and_then(|s| s.strip_suffix(".db"))
+            .is_some_and(|s| uuid::Uuid::parse_str(s).is_ok())
+        {
+            if let Ok(t) = f.metadata().and_then(|m| m.modified()) {
+                files.push((t, f.path()));
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
 fn read_organizer(db: &Connection) -> Result<Organizer, String> {
     match db
         .query_row("SELECT sealed FROM organizer WHERE id=1", [], |r| {
@@ -221,7 +264,9 @@ impl Store {
             settings,
             organizer,
             recovery,
+            clipboard_sequence: 0,
         };
+        store.organizer = store.organizer_view();
         store.cleanup()?;
         store
             .db
@@ -229,7 +274,18 @@ impl Store {
             .map_err(db_err)?;
         Ok(store)
     }
+    pub fn resume_if_due(&mut self, at: i64) -> Result<(), String> {
+        if self.settings.resume_at > 0 && self.settings.resume_at <= at {
+            let mut settings = self.settings.clone();
+            settings.enabled = true;
+            self.save_settings(settings)?;
+        }
+        Ok(())
+    }
     pub fn save_settings(&mut self, mut settings: Settings) -> Result<(), String> {
+        if settings.enabled {
+            settings.resume_at = 0;
+        }
         settings.validate()?;
         let protected = self.organizer.protected_ids();
         if self
@@ -257,6 +313,9 @@ impl Store {
         .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
         self.entries.retain(|e| !removed.contains(&e.view.id));
+        if settings.enabled && !self.settings.enabled {
+            self.clipboard_sequence = crate::platform::sequence();
+        }
         self.settings = settings;
         Ok(())
     }
@@ -398,7 +457,9 @@ impl Store {
             return Ok(false);
         }
         let bytes = data.len();
-        let kind = if capture.png.is_some() {
+        let kind = if capture.files {
+            "files"
+        } else if capture.png.is_some() {
             "image"
         } else if capture
             .text
@@ -506,12 +567,39 @@ impl Store {
         self.entries.insert(0, entry);
         Ok(true)
     }
+    pub fn backup_path(&self) -> PathBuf {
+        self.path.clone()
+    }
+    pub fn save_ocr(&mut self, id: &str, text: &str) -> Result<(), String> {
+        if text.len() > MAX_TEXT || text.trim().is_empty() {
+            return Err("没有可保存的识别文字或内容过长".into());
+        }
+        let mut secret = self.secret(id)?;
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|e| e.view.id == id && e.view.kind == "image")
+            .ok_or("图片已删除")?;
+        secret.text = Some(text.into());
+        let sealed = crypto::protect(&serde_json::to_vec(&secret).map_err(|_| "保存失败")?)?;
+        self.db
+            .execute(
+                "UPDATE clips SET secret=?1 WHERE id=?2",
+                params![sealed, id],
+            )
+            .map_err(db_err)?;
+        entry.search = secret.search_fields();
+        Ok(())
+    }
     pub fn backup_history(&self) -> Result<PathBuf, String> {
         snapshot_db(&self.db, &self.path, "history.manual")
             .map_err(|_| "历史备份失败，请检查磁盘空间与目录权限".into())
     }
 
     pub fn restore_latest_history_backup(&mut self) -> Result<PathBuf, String> {
+        self.restore_backup(false)
+    }
+    pub fn restore_backup(&mut self, auto: bool) -> Result<PathBuf, String> {
         let dir = self.path.parent().ok_or("无法确定历史数据目录")?;
         let backup = std::fs::read_dir(dir)
             .map_err(|_| "无法读取历史数据目录")?
@@ -520,11 +608,15 @@ impl Store {
             .filter(|path| {
                 path.file_name().is_some_and(|name| {
                     let name = name.to_string_lossy();
-                    name.starts_with("history.manual-") && name.ends_with(".db")
+                    name.starts_with(if auto {
+                        "history.auto-"
+                    } else {
+                        "history.manual-"
+                    }) && name.ends_with(".db")
                 })
             })
             .max_by_key(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
-            .ok_or("还没有手动历史备份")?;
+            .ok_or("还没有对应类型的历史备份")?;
         let source = Connection::open_with_flags(&backup, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(db_err)?;
         let integrity: String = source
@@ -563,7 +655,7 @@ impl Store {
                 [backup.to_string_lossy().as_ref()],
             )
             .map_err(db_err)?;
-        let restore = (|| -> Result<(), String> {
+        let restore = (|| {
             let tx = self.db.transaction().map_err(db_err)?;
             tx.execute("DELETE FROM thumbnails", []).map_err(db_err)?;
             tx.execute("DELETE FROM image_metadata", [])
@@ -588,31 +680,46 @@ impl Store {
             if has_json_history {
                 tx.execute("INSERT INTO json_history(id,created_at,bytes,fingerprint,sealed) SELECT id,created_at,bytes,fingerprint,sealed FROM restore_src.json_history", []).map_err(db_err)?;
             }
+            let organizer = read_organizer(&tx)?;
+            let (mut entries, skipped) = read_entries(&tx)?;
+            if !skipped.is_empty() {
+                return Err(format!(
+                    "备份中有 {} 条历史无法读取，已取消恢复",
+                    skipped.len()
+                ));
+            }
+            for sql in [
+                "SELECT image FROM clips WHERE kind='image'",
+                "SELECT sealed FROM json_history",
+            ] {
+                let mut stmt = tx.prepare(sql).map_err(db_err)?;
+                let rows = stmt
+                    .query_map([], |row| row.get::<_, Vec<u8>>(0))
+                    .map_err(db_err)?;
+                for row in rows {
+                    crypto::unprotect(&row.map_err(db_err)?)?;
+                }
+            }
+            let removed = evictions(entries.iter(), &self.settings, &organizer.protected_ids());
+            for id in &removed {
+                tx.execute("DELETE FROM clips WHERE id=?1", [id])
+                    .map_err(db_err)?;
+            }
+            entries.retain(|e| !removed.contains(&e.view.id));
+            tx.execute("DELETE FROM json_history WHERE id IN (SELECT id FROM json_history ORDER BY created_at DESC LIMIT -1 OFFSET ?1)",[self.settings.json_history_max_items as i64]).map_err(db_err)?;
             tx.commit().map_err(db_err)?;
-            Ok(())
+            Ok::<_, String>((organizer, entries))
         })();
         let detached = self
             .db
             .execute_batch("DETACH DATABASE restore_src")
             .map_err(db_err);
-        if let Err(error) = restore {
-            let _ = detached;
-            return Err(error);
-        }
-        detached?;
-        let organizer = read_organizer(&self.db)?;
-        let (entries, skipped_ids) = read_entries(&self.db)?;
-        self.organizer = organizer;
+        let (organizer, entries) = restore?;
         self.entries = entries;
-        self.recovery = if skipped_ids.is_empty() {
-            None
-        } else {
-            Some(RecoveryReport {
-                skipped_ids,
-                backup: Some(backup.clone()),
-            })
-        };
-        self.cleanup()?;
+        self.organizer = organizer;
+        self.organizer = self.organizer_view();
+        self.recovery = None;
+        detached?;
         Ok(backup)
     }
 
@@ -880,15 +987,99 @@ impl Store {
         Ok(())
     }
     pub fn delete(&mut self, id: &str) -> Result<(), String> {
-        self.db
-            .execute("DELETE FROM clips WHERE id=?1", [id])
-            .map_err(db_err)?;
-        self.entries.retain(|e| e.view.id != id);
-        Ok(())
+        self.remove_history(Some(&HashSet::from([id])), false)
     }
     pub fn clear(&mut self, include_pinned: bool) -> Result<(), String> {
-        self.db
-            .execute(
+        self.remove_history(None, include_pinned)
+    }
+    pub fn batch(&mut self, ids: &[String], op: &str) -> Result<(), String> {
+        let selected: HashSet<_> = ids.iter().map(String::as_str).collect();
+        if selected.is_empty()
+            || self
+                .entries
+                .iter()
+                .filter(|e| selected.contains(e.view.id.as_str()))
+                .count()
+                != selected.len()
+        {
+            return Err("选择已变化，请重新选择".into());
+        }
+        if op == "delete" {
+            return self.remove_history(Some(&selected), false);
+        }
+        if op == "queue" {
+            let mut q = self.organizer.queue.clone();
+            for id in ids {
+                if !q.contains(id) {
+                    q.push(id.clone())
+                }
+            }
+            return self.queue(q);
+        }
+        if op != "pin" && !self.organizer.groups.iter().any(|g| g.id == op) {
+            return Err("分组已不存在".into());
+        }
+        let mut changes = vec![];
+        for (i, e) in self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| selected.contains(e.view.id.as_str()))
+        {
+            if op == "pin" {
+                changes.push((i, None));
+                continue;
+            }
+            let mut secret = self.secret(&e.view.id)?;
+            if secret.group_ids.iter().any(|g| g == op) {
+                continue;
+            }
+            if secret.group_ids.len() >= 50 {
+                return Err("每条记录最多加入 50 个分组".into());
+            }
+            secret.group_ids.push(op.into());
+            secret.group_ids.sort();
+            let sealed =
+                crypto::protect(&serde_json::to_vec(&secret).map_err(|_| "分组保存失败")?)?;
+            changes.push((i, Some((secret.group_ids, sealed))));
+        }
+        let tx = self.db.transaction().map_err(db_err)?;
+        for (i, change) in &changes {
+            let id = &self.entries[*i].view.id;
+            if let Some((_, sealed)) = change {
+                tx.execute(
+                    "UPDATE clips SET secret=?1 WHERE id=?2",
+                    params![sealed, id],
+                )
+            } else {
+                tx.execute("UPDATE clips SET pinned=1 WHERE id=?1", [id])
+            }
+            .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        for (i, change) in changes {
+            if let Some((groups, _)) = change {
+                self.entries[i].view.group_ids = groups
+            } else {
+                self.entries[i].view.pinned = true
+            }
+        }
+        Ok(())
+    }
+    fn remove_history(
+        &mut self,
+        id: Option<&HashSet<&str>>,
+        include_pinned: bool,
+    ) -> Result<(), String> {
+        let mut organizer = self.organizer_view();
+        let tx = self.db.transaction().map_err(db_err)?;
+        if let Some(ids) = id {
+            for id in ids {
+                tx.execute("DELETE FROM clips WHERE id=?1", [id])
+                    .map_err(db_err)?;
+            }
+        } else {
+            tx.execute(
                 if include_pinned {
                     "DELETE FROM clips"
                 } else {
@@ -897,8 +1088,29 @@ impl Store {
                 [],
             )
             .map_err(db_err)?;
-        self.entries.retain(|e| e.view.pinned && !include_pinned);
-        // SQLite reuses freed pages. Do not block capture on a full VACUUM.
+        }
+        let keep = |e: &Entry| {
+            id.map_or(e.view.pinned && !include_pinned, |ids| {
+                !ids.contains(e.view.id.as_str())
+            })
+        };
+        let kept: HashSet<_> = self
+            .entries
+            .iter()
+            .filter(|e| keep(e))
+            .map(|e| &e.view.id)
+            .collect();
+        organizer.queue.retain(|id| kept.contains(id));
+        organizer.previous_queue.retain(|id| kept.contains(id));
+        let sealed = crypto::protect(&serde_json::to_vec(&organizer).map_err(|_| "分组保存失败")?)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO organizer(id,sealed) VALUES(1,?1)",
+            [sealed],
+        )
+        .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+        self.entries.retain(keep);
+        self.organizer = organizer;
         Ok(())
     }
 }
@@ -978,6 +1190,123 @@ fn evictions<'a>(
 mod tests {
     use super::*;
     #[test]
+    fn timer_and_backup_rotation_respect_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        let mut s = Store::open(&path).unwrap();
+        let mut prefs = s.settings.clone();
+        prefs.resume_at = 100;
+        s.save_settings(prefs).unwrap();
+        s.resume_if_due(99).unwrap();
+        assert!(!s.settings.enabled);
+        s.resume_if_due(100).unwrap();
+        assert!(s.settings.enabled);
+        assert_eq!(s.settings.resume_at, 0);
+        let manual = s.backup_history().unwrap();
+        for _ in 0..3 {
+            snapshot_db(&s.db, &path, "history.auto").unwrap();
+        }
+        automatic_backup(&path, 1, 1).unwrap();
+        assert_eq!(backup_files(&path).unwrap().len(), 1);
+        assert!(manual.exists());
+    }
+    #[test]
+    fn batch_and_auto_backup_round_trip() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("history.db");
+        let mut s = Store::open(&path).unwrap();
+        s.insert(clip("alpha")).unwrap();
+        s.insert(clip("beta")).unwrap();
+        let ids: Vec<_> = s.entries.iter().map(|e| e.view.id.clone()).collect();
+        s.batch(&ids, "pin").unwrap();
+        s.batch(&ids, "queue").unwrap();
+        s.group("", "demo", false).unwrap();
+        let group = s.organizer.groups[0].id.clone();
+        s.batch(&ids, &group).unwrap();
+        automatic_backup(&path, 1, 2).unwrap();
+        automatic_backup(&path, 1, 2).unwrap();
+        assert_eq!(backup_files(&path).unwrap().len(), 1);
+        s.batch(&ids, "delete").unwrap();
+        assert!(s.entries.is_empty() && s.organizer.queue.is_empty());
+        s.restore_backup(true).unwrap();
+        assert_eq!(s.organizer.queue, ids);
+        assert!(s
+            .entries
+            .iter()
+            .all(|e| e.view.pinned && e.view.group_ids.contains(&group)));
+    }
+    #[test]
+    fn ocr_files_and_phrases_survive_restart() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("history.db");
+        let mut s = Store::open(&path).unwrap();
+        let mut file = clip("C:/example");
+        file.files = true;
+        s.insert(file).unwrap();
+        s.insert(Captured {
+            files: false,
+            text: None,
+            png: Some(vec![1, 2]),
+            source: "example".into(),
+        })
+        .unwrap();
+        let id = s.entries[0].view.id.clone();
+        s.save_ocr(&id, "Clibo 中文").unwrap();
+        let mut prefs = s.settings.clone();
+        prefs.phrases.push(("query".into(), "select 1".into()));
+        prefs.resume_at = now() + 60000;
+        s.save_settings(prefs).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.settings.phrases[0].1, "select 1");
+        assert!(s.settings.resume_at > 0);
+        assert!(matches(&s.entries[0], "clibo", "image"));
+        assert!(matches(&s.entries[1], "example", "files"));
+    }
+    #[test]
+    fn invalid_backup_rolls_back_before_commit() {
+        for sql in [
+            "UPDATE organizer SET sealed=X'1234'",
+            "UPDATE clips SET secret=X'1234'",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("history.db");
+            let mut s = Store::open(&path).unwrap();
+            s.insert(clip("a")).unwrap();
+            s.queue(vec![s.entries[0].view.id.clone()]).unwrap();
+            Connection::open(s.backup_history().unwrap())
+                .unwrap()
+                .execute(sql, [])
+                .unwrap();
+            s.insert(clip("b")).unwrap();
+            assert!(s.restore_latest_history_backup().is_err());
+            assert_eq!(s.entries.len(), 2);
+            drop(s);
+            assert_eq!(Store::open(&path).unwrap().entries.len(), 2);
+        }
+    }
+    #[test]
+    fn deletion_prunes_both_queues_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        let mut s = Store::open(&path).unwrap();
+        s.insert(clip("a")).unwrap();
+        s.insert(clip("b")).unwrap();
+        let a = s.entries[1].view.id.clone();
+        let b = s.entries[0].view.id.clone();
+        s.queue(vec![a.clone()]).unwrap();
+        s.queue(vec![a.clone(), b.clone()]).unwrap();
+        s.delete(&a).unwrap();
+        assert_eq!(s.organizer.queue, vec![b.clone()]);
+        assert!(read_organizer(&s.db).unwrap().previous_queue.is_empty());
+        s.pin(&b).unwrap();
+        s.insert(clip("c")).unwrap();
+        s.queue(vec![b.clone(), s.entries[0].view.id.clone()])
+            .unwrap();
+        s.clear(false).unwrap();
+        assert_eq!(read_organizer(&s.db).unwrap().queue, vec![b]);
+    }
+    #[test]
     fn v3_upgrade_creates_readable_recovery_database() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history.db");
@@ -1025,6 +1354,7 @@ mod tests {
         assert!(small.len() < original.len());
         let mut s = Store::open(&path).unwrap();
         s.insert(Captured {
+            files: false,
             text: None,
             png: Some(original.clone()),
             source: "test.exe".into(),
@@ -1082,6 +1412,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Store::open(&dir.path().join("dedup-source.db")).unwrap();
         s.insert(Captured {
+            files: false,
             text: Some("same".into()),
             png: None,
             source: "First.exe".into(),
@@ -1089,6 +1420,7 @@ mod tests {
         .unwrap();
         let id = s.entries[0].view.id.clone();
         s.insert(Captured {
+            files: false,
             text: Some("same".into()),
             png: None,
             source: "Second.exe".into(),
@@ -1165,6 +1497,7 @@ mod tests {
         image.write_to(&mut png, image::ImageFormat::Png).unwrap();
         let png = png.into_inner();
         s.insert(Captured {
+            files: false,
             text: None,
             png: Some(png.clone()),
             source: "image.exe".into(),
@@ -1254,6 +1587,7 @@ mod tests {
     }
     fn clip(s: &str) -> Captured {
         Captured {
+            files: false,
             text: Some(s.into()),
             png: None,
             source: "test.exe".into(),
@@ -1631,6 +1965,7 @@ mod tests {
         let original = png.into_inner();
         let mut s = Store::open(&path).unwrap();
         s.insert(Captured {
+            files: false,
             text: None,
             png: Some(original.clone()),
             source: "test.exe".into(),

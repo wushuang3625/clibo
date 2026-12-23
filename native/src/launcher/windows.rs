@@ -76,6 +76,26 @@ pub fn open(target: &str, admin: bool) -> Result<(), String> {
     }
 }
 
+fn directory_command(target: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut command = std::process::Command::new("explorer.exe");
+    command.arg(target).creation_flags(0x08000000);
+    command
+}
+
+pub fn open_directory(target: &str) -> Result<(), String> {
+    if target.contains('\0') {
+        return Err("目标包含无效字符".into());
+    }
+    // ShellExecuteW can wait on shell extensions for folders. Delegate to the
+    // running shell and return as soon as Explorer accepts the request.
+    let spawned = directory_command(target)
+        .spawn()
+        .map_err(|e| format!("无法打开文件夹：{e}"))?;
+    drop(spawned);
+    Ok(())
+}
+
 /// Packaged (Microsoft Store) apps never ship Start Menu shortcuts; they only exist in the
 /// virtual `shell:AppsFolder` namespace with parsing names like `PackageFamily!ApplicationId`.
 /// The COM interfaces needed to enumerate it are declared by hand because windows-sys ships
@@ -423,6 +443,15 @@ mod tests {
                 Err("目标包含无效字符".into())
             );
         }
+    }
+
+    #[test]
+    fn directories_are_delegated_to_explorer_without_waiting() {
+        let target = r"E:\folder with spaces\child";
+        let command = super::directory_command(target);
+        assert_eq!(command.get_program(), std::ffi::OsStr::new("explorer.exe"));
+        let args = command.get_args().collect::<Vec<_>>();
+        assert_eq!(args, vec![std::ffi::OsStr::new(target)]);
     }
 
     #[test]

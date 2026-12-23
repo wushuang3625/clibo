@@ -65,14 +65,30 @@ impl Backend {
     /// opening the panel immediately after Copy must still select that item.
     pub fn capture_current(&self) -> Result<Option<String>, String> {
         let _gate = self.gate.lock().unwrap();
-        let settings = self.store.lock().unwrap().settings.clone();
+        self.capture_sequence(platform::sequence(), platform::read)
+    }
+    fn capture_sequence(
+        &self,
+        sequence: u64,
+        read: impl FnOnce(&Settings) -> Result<Option<Captured>, String>,
+    ) -> Result<Option<String>, String> {
+        let settings = {
+            let store = self.store.lock().unwrap();
+            if sequence != 0 && sequence == store.clipboard_sequence {
+                return Ok(None);
+            }
+            store.settings.clone()
+        };
         if !settings.enabled {
             return Ok(None);
         }
-        let Some(capture) = platform::read(&settings)? else {
+        let Some(capture) = read(&settings)? else {
             return Ok(None);
         };
         let mut store = self.store.lock().unwrap();
+        if sequence != 0 && sequence == store.clipboard_sequence {
+            return Ok(None);
+        }
         if !store.settings.enabled
             || (!store.settings.capture_images && capture.png.is_some())
             || (store.settings.detect_sensitive
@@ -88,12 +104,41 @@ impl Backend {
         if !store.insert(capture)? {
             return Ok(None);
         }
+        store.clipboard_sequence = sequence;
         let id = store.entries.first().map(|entry| entry.view.id.clone());
         drop(store);
         self.changed();
         Ok(id)
     }
     pub fn monitor(self: &Arc<Self>) {
+        let timer = self.clone();
+        std::thread::spawn(move || {
+            let mut previous = None;
+            loop {
+                let (path, days, keep, deadline) = {
+                    let store = timer.store.lock().unwrap();
+                    let s = &store.settings;
+                    (
+                        store.backup_path(),
+                        s.backup_days,
+                        s.backup_keep,
+                        s.resume_at,
+                    )
+                };
+                if deadline > 0 && deadline <= now() {
+                    let result = timer.store.lock().unwrap().resume_if_due(now());
+                    timer.report(result);
+                }
+                let key = (days, keep, now() / 60000);
+                if previous != Some(key) {
+                    previous = Some(key);
+                    if let Err(e) = crate::store::automatic_backup(&path, days, keep) {
+                        timer.report(Err(format!("自动备份失败：{e}")));
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
         let this = self.clone();
         std::thread::spawn(move || {
             let rx = match platform::subscribe() {
@@ -146,8 +191,10 @@ impl Backend {
         }
         let this = self.clone();
         std::thread::spawn(move || {
+            let mut merged_count = 0;
             let result = (|| -> Result<(), String> {
                 let _gate = this.gate.lock().unwrap();
+                let mut files = false;
                 let (text, png, used_id) = {
                     let store = this.store.lock().unwrap();
                     let used_id = if advance {
@@ -156,6 +203,7 @@ impl Backend {
                         id
                     };
                     if merged {
+                        merged_count = store.organizer.queue.len();
                         (Some(store.merged_queue_text()?), None, used_id)
                     } else {
                         let entry = store
@@ -163,6 +211,7 @@ impl Backend {
                             .iter()
                             .find(|e| e.view.id == used_id)
                             .ok_or("记录已不存在")?;
+                        files = entry.view.kind == "files";
                         if entry.view.kind == "image" {
                             let png = store.image(&used_id)?;
                             (None, Some(png), used_id)
@@ -177,7 +226,11 @@ impl Backend {
                         }
                     }
                 };
-                platform::write(text.as_deref(), png.as_deref(), owner)?;
+                if files && transform == "original" {
+                    platform::write_files(text.as_deref().unwrap_or_default(), owner)?;
+                } else {
+                    platform::write(text.as_deref(), png.as_deref(), owner)?;
+                }
                 // Internal clipboard writes are ignored by the monitor. Promote
                 // the original record explicitly, including copy-only actions
                 // and copies whose subsequent automatic paste cannot complete.
@@ -192,11 +245,13 @@ impl Backend {
                     if !platform::valid_target(target, owner) {
                         return Err("已复制，请切换到目标应用手动粘贴".into());
                     }
-                    this.ctx
-                        .send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                    this.visible.store(false, Ordering::Relaxed);
-                    this.ctx.request_repaint();
-                    std::thread::sleep(Duration::from_millis(90));
+                    if !advance {
+                        this.ctx
+                            .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                        this.visible.store(false, Ordering::Relaxed);
+                        this.ctx.request_repaint();
+                        std::thread::sleep(Duration::from_millis(90));
+                    }
                     if !platform::activate(target) {
                         return Err("已复制；目标激活失败，请手动粘贴".into());
                     }
@@ -215,9 +270,16 @@ impl Backend {
                 Ok(())
             })();
             let failed = result.is_err();
+            if !failed && merged && !paste {
+                this.visible.store(false, Ordering::Relaxed);
+                this.ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            }
             *this.status.lock().unwrap() = result.err().unwrap_or_else(|| {
                 if paste {
                     "已发出粘贴按键，请在目标应用确认".into()
+                } else if merged {
+                    format!("已复制 {merged_count} 条记录，队列保持不变")
                 } else {
                     "已复制".into()
                 }
@@ -271,11 +333,35 @@ pub fn matching_ids(store: &Store, query: &str, filter: &str, group: &str) -> Ve
 mod tests {
     use super::*;
     #[test]
+    fn unchanged_clipboard_does_not_resurrect_deleted_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("test.db")).unwrap();
+        store.settings.enabled = true;
+        let backend = Backend::new(store, egui::Context::default());
+        let read = |_: &Settings| {
+            Ok(Some(Captured {
+                files: false,
+                text: Some("sample".into()),
+                png: None,
+                source: "test".into(),
+            }))
+        };
+        let id = backend.capture_sequence(42, read).unwrap().unwrap();
+        backend.store.lock().unwrap().delete(&id).unwrap();
+        assert!(backend
+            .capture_sequence(42, |_| panic!("duplicate read"))
+            .unwrap()
+            .is_none());
+        assert!(backend.store.lock().unwrap().entries.is_empty());
+        assert!(backend.capture_sequence(43, read).unwrap().is_some());
+    }
+    #[test]
     fn queue_order_group_search_and_filters_use_shared_core() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Store::open(&dir.path().join("test.db")).unwrap();
         for text in ["first 中文", "second"] {
             s.insert(Captured {
+                files: false,
                 text: Some(text.into()),
                 png: None,
                 source: "test.exe".into(),

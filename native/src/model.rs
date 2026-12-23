@@ -91,6 +91,10 @@ pub enum KeyboardFeedback {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    pub resume_at: i64,
+    pub backup_days: u32,
+    pub backup_keep: usize,
+    pub phrases: Vec<(String, String)>,
     pub launcher_hotkey: String,
     pub launcher_recent: Vec<String>,
     pub launcher_roots: Vec<String>,
@@ -115,6 +119,10 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            resume_at: 0,
+            backup_days: 0,
+            backup_keep: 5,
+            phrases: vec![],
             launcher_hotkey: "Alt+S".into(),
             launcher_recent: Vec::new(),
             launcher_roots: Vec::new(),
@@ -292,6 +300,7 @@ impl Secret {
     }
 }
 pub struct Captured {
+    pub files: bool,
     pub text: Option<String>,
     pub png: Option<Vec<u8>>,
     pub source: String,
@@ -312,7 +321,8 @@ pub fn matches(entry: &Entry, query: &str, filter: &str) -> bool {
     let kind = entry.view.kind.as_str();
     let eligible = match filter {
         "pinned" => entry.view.pinned,
-        "text" => kind != "image",
+        "text" => kind != "image" && kind != "files",
+        "files" => kind == "files",
         "image" => kind == "image",
         _ => true,
     };

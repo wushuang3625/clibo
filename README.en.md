@@ -6,7 +6,7 @@
 
 Clibo is a native local clipboard manager built with Rust and egui. It is designed for a fast, lightweight, privacy-focused clipboard history experience on Windows.
 
-Current version: **0.6.1 native preview**.
+Source version (unreleased): **0.6.2 native preview**.
 
 ## Features
 
@@ -51,6 +51,16 @@ Windows x64 users can download the [Clibo 0.6.1](https://github.com/wushuang3625
 5. Type > or the full-width 》 in the search box to enter command mode and open the JSON workspace, timestamp converter, launcher, or preferences.
 6. Change the panel, queue, and launcher shortcuts in Preferences. The "In panel" group records JSON workspace and timestamp converter shortcuts that only apply while the Clibo window is active. Pressing Ctrl + Shift + V always returns to the clipboard page.
 
+## Clipboard tools (source build)
+
+Open More (更多) or the selection count in history. Esc returns to history.
+
+- Ctrl-click to toggle and Shift-click to select a range. Pin, add to a group or queue, or confirm deletion. Alt+1–9 pastes the corresponding filtered result while the history panel is active.
+- Filter by source, local dates (exclusive end), size in KiB and case-insensitive regex.
+- Windows file and folder history stores paths only. Pasting needs the originals. Save PNGs or export and open/copy paths. Exports in Pictures under the data directory are unencrypted. On-demand Windows OCR uses installed language packs and saves searchable text with the encrypted image record.
+- Compare two texts or JSON documents, format SQL, and save named phrases or templates.
+- Pause for 5, 30 or 60 minutes. Recording resumes at expiry or next launch. Optional daily or weekly snapshots run while Clibo is open. Keep 1–30, view usage and restore the latest. Rotation leaves manual and safety copies intact.
+
 ## Launcher
 
 Press **Alt + S** to open the compact floating search box; you can also type > in the panel search box and pick “Launcher”, or use the tray menu. Press Alt + S or Esc again to dismiss it; clicking outside also hides it when the window is not pinned. The launcher is implemented natively by Clibo: it does not require Flow Launcher and does not include its plugin marketplace or third-party plugin runtime.
@@ -73,11 +83,11 @@ Press **Alt + S** to open the compact floating search box; you can also type > i
 - Click the gear at the top right or press Ctrl+I to manage custom entries, search directories, and bookmark toggles. Custom entries, recents, search scope, and the Alt+S hotkey are stored in the local encrypted settings.
 - Files index the Desktop, Documents, and Downloads folders by default; up to 20 extra directories can be added. Each directory scans at most 12,000 items, 10 levels deep, for about 3 seconds, skipping hidden directories, links, and common build directories; limits are reported in the management page. It is not a full-disk content index.
 - Apps are discovered from the current user's and the common Start Menu. Apps load first in the background, then files and bookmarks; F5 refreshes the index, and file changes are not watched in real time.
-- Everything is optional: install and run Everything, put the official `es.exe` on PATH or in the Everything install directory, and `file` queries will use it as well. If the service is unavailable or times out, a notice appears and local results remain. It does not depend on Flow Launcher.
+- Everything is optional: install and run Everything, put the official `es.exe` on PATH or in the Everything install directory, and `file` queries show local matches first and merge Everything results asynchronously. If the service is unavailable or times out, a notice appears and local results remain. It does not depend on Flow Launcher.
 - Alt+S can be changed in Clibo preferences; conflicts are reported when occupied, and other shortcuts keep working.
 - Development run: `cargo run --manifest-path native/Cargo.toml -- --launcher` (exit any existing instance sharing the data directory first).
 
-macOS keeps the application directory and local file search paths; Windows system actions and browser bookmark discovery are enabled on Windows only, and macOS has not been verified on a real device. There is currently no pinyin search, shell script execution, Flow plugin compatibility, or plugin marketplace.
+macOS keeps the application directory and local file search paths; Windows system actions and browser bookmark discovery are enabled on Windows only, and macOS has not been verified on a real device. The launcher supports full pinyin and initials (weixin or wx for 微信). There is currently no shell script execution, Flow plugin compatibility, or plugin marketplace.
 
 ## Data and privacy
 

@@ -6,23 +6,6 @@ fn is_numeric_clipboard_item(text: &str) -> bool {
     crate::calculator::is_number(text)
 }
 
-#[cfg(test)]
-mod clipboard_filter_tests {
-    use super::is_numeric_clipboard_item;
-
-    #[test]
-    fn keeps_only_numeric_clipboard_text() {
-        for text in ["42", " -3.14 ", "1e6", "1.2E-3", "8,007.00", "-1,234.5e+2"] {
-            assert!(is_numeric_clipboard_item(text), "{text}");
-        }
-        for text in [
-            "", "1+2", "10%", "abc", "12 34", "8,07", "1e", "1e+", "1e3,000",
-        ] {
-            assert!(!is_numeric_clipboard_item(text), "{text}");
-        }
-    }
-}
-
 impl App {
     fn leave_calculator(&mut self) {
         self.calculator.leave();
@@ -635,5 +618,22 @@ impl App {
                 self.copy_calculation(answer.full());
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod clipboard_filter_tests {
+    use super::is_numeric_clipboard_item;
+
+    #[test]
+    fn keeps_only_numeric_clipboard_text() {
+        for text in ["42", " -3.14 ", "1e6", "1.2E-3", "8,007.00", "-1,234.5e+2"] {
+            assert!(is_numeric_clipboard_item(text), "{text}");
+        }
+        for text in [
+            "", "1+2", "10%", "abc", "12 34", "8,07", "1e", "1e+", "1e3,000",
+        ] {
+            assert!(!is_numeric_clipboard_item(text), "{text}");
+        }
     }
 }

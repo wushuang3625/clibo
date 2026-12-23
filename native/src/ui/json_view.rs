@@ -49,31 +49,6 @@ pub(super) fn highlight_matches(
     job
 }
 
-#[cfg(test)]
-mod search_tests {
-    use super::*;
-    #[test]
-    fn search_preserves_unicode_offsets_and_matches_values() {
-        let text = "{\"名字\":\"成功\",\"Name\":\"name\"}";
-        let found = find_matches(text, "NAME");
-        assert_eq!(found.len(), 2);
-        for range in &found {
-            assert!(text.is_char_boundary(range.start));
-        }
-        assert_eq!(find_matches(text, "成功").len(), 1);
-        assert!(find_matches(text, "").is_empty());
-        let job = highlight_matches(text, false, Theme::default(), &found, found.first());
-        assert_eq!(job.text, text);
-        assert_eq!(
-            job.sections
-                .iter()
-                .filter(|s| s.format.background != Color32::TRANSPARENT)
-                .count(),
-            2
-        );
-    }
-}
-
 pub(super) fn highlight(text: &str, dark: bool, theme: Theme) -> egui::text::LayoutJob {
     let p = palette(dark, theme);
     let key = if dark {
@@ -251,5 +226,30 @@ pub(super) fn field_count(value: &Value) -> usize {
         Value::Object(v) => v.len() + v.values().map(field_count).sum::<usize>(),
         Value::Array(v) => v.iter().map(field_count).sum(),
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+    #[test]
+    fn search_preserves_unicode_offsets_and_matches_values() {
+        let text = "{\"名字\":\"成功\",\"Name\":\"name\"}";
+        let found = find_matches(text, "NAME");
+        assert_eq!(found.len(), 2);
+        for range in &found {
+            assert!(text.is_char_boundary(range.start));
+        }
+        assert_eq!(find_matches(text, "成功").len(), 1);
+        assert!(find_matches(text, "").is_empty());
+        let job = highlight_matches(text, false, Theme::default(), &found, found.first());
+        assert_eq!(job.text, text);
+        assert_eq!(
+            job.sections
+                .iter()
+                .filter(|s| s.format.background != Color32::TRANSPARENT)
+                .count(),
+            2
+        );
     }
 }

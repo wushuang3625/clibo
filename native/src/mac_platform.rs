@@ -60,6 +60,9 @@ fn change_count() -> isize {
         msg_send![board, changeCount]
     })
 }
+pub fn sequence() -> u64 {
+    change_count() as u64
+}
 pub fn subscribe() -> Result<Receiver<()>, String> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -76,6 +79,9 @@ pub fn subscribe() -> Result<Receiver<()>, String> {
         }
     });
     Ok(rx)
+}
+pub fn write_files(paths: &str, owner: usize) -> Result<(), String> {
+    write(Some(paths), None, owner)
 }
 pub fn foreground() -> usize {
     with_pool(|| unsafe {
@@ -147,6 +153,7 @@ pub fn read(settings: &Settings) -> Result<Option<Captured>, String> {
             return Ok(None);
         }
         return Ok(Some(Captured {
+            files: false,
             text: Some(text),
             png: None,
             source,
@@ -171,6 +178,7 @@ pub fn read(settings: &Settings) -> Result<Option<Captured>, String> {
                 return Err("图片超过 10 MiB，已跳过".into());
             }
             return Ok(Some(Captured {
+                files: false,
                 text: None,
                 png: Some(png.into_inner()),
                 source,

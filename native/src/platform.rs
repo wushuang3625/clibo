@@ -9,7 +9,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND, LPARAM, LRESULT, RECT, WPARAM},
-    Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn},
+    Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn, HGDIOBJ},
     System::{DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, Threading::*},
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
@@ -67,6 +67,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         return 0;
     }
     DefWindowProcW(hwnd, msg, w, l)
+}
+pub fn sequence() -> u64 {
+    unsafe { GetClipboardSequenceNumber() as u64 }
 }
 pub fn subscribe() -> Result<Receiver<()>, String> {
     let (tx, rx) = mpsc::sync_channel(1);
@@ -178,9 +181,42 @@ pub fn read(settings: &Settings) -> Result<Option<Captured>, String> {
         {
             return Ok(None);
         }
-        // Files and virtual files are deliberately outside the first release.
         if IsClipboardFormatAvailable(15) != 0 {
-            return Ok(None);
+            use windows_sys::Win32::UI::Shell::DragQueryFileW;
+            let h = GetClipboardData(15);
+            if h.is_null() {
+                return Ok(None);
+            }
+            let count = DragQueryFileW(h, u32::MAX, ptr::null_mut(), 0);
+            if count == 0 || count > 2000 {
+                return Ok(None);
+            }
+            let mut paths = String::new();
+            for i in 0..count {
+                let len = DragQueryFileW(h, i, ptr::null_mut(), 0);
+                if len == 0 || len > 32767 {
+                    return Ok(None);
+                }
+                let mut buf = vec![0; len as usize + 1];
+                if DragQueryFileW(h, i, buf.as_mut_ptr(), len + 1) != len {
+                    return Ok(None);
+                }
+                if i > 0 {
+                    paths.push('\n');
+                }
+                paths.push_str(
+                    &String::from_utf16(&buf[..len as usize]).map_err(|_| "文件路径编码错误")?,
+                );
+                if paths.len() > MAX_TEXT {
+                    return Ok(None);
+                }
+            }
+            return Ok(Some(Captured {
+                files: true,
+                text: Some(paths),
+                png: None,
+                source,
+            }));
         }
         if IsClipboardFormatAvailable(13) != 0 {
             let h = GetClipboardData(13);
@@ -212,6 +248,7 @@ pub fn read(settings: &Settings) -> Result<Option<Captured>, String> {
                 return Err("检测到疑似密钥，已跳过记录".into());
             }
             return Ok(Some(Captured {
+                files: false,
                 text: Some(text),
                 png: None,
                 source,
@@ -250,6 +287,7 @@ pub fn read(settings: &Settings) -> Result<Option<Captured>, String> {
         drop(lock);
         let png = normalize_image(&bytes, is_png)?;
         Ok(Some(Captured {
+            files: false,
             text: None,
             png: Some(png),
             source,
@@ -422,6 +460,29 @@ pub fn write(text: Option<&str>, png: Option<&[u8]>, owner: usize) -> Result<(),
         return Err("没有可复制的内容".into());
     }
     Ok(())
+}
+pub fn write_files(paths: &str, owner: usize) -> Result<(), String> {
+    let mut data = vec![0u8; 20];
+    data[0] = 20;
+    data[16] = 1;
+    if paths.is_empty() {
+        return Err("文件列表为空".into());
+    }
+    for p in paths.lines() {
+        if !std::path::Path::new(p).is_absolute() {
+            return Err("文件路径无效".into());
+        }
+        data.extend(wide(p).into_iter().flat_map(u16::to_le_bytes));
+    }
+    data.extend([0, 0]);
+    let _lock = ClipboardLock::with_owner(owner)?;
+    unsafe {
+        if EmptyClipboard() == 0 {
+            return Err("无法更新剪贴板".into());
+        }
+        put_bytes(format("Clibo.Internal"), &1u32.to_le_bytes())?;
+        put_bytes(15, &data)
+    }
 }
 pub fn foreground() -> usize {
     unsafe { GetForegroundWindow() as usize }

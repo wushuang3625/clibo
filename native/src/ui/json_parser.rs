@@ -3,13 +3,18 @@ use serde_json::Value;
 /// Accept data literals only. The normalized result still passes through serde's
 /// JSON grammar and depth limit; no expression or Python code is evaluated.
 pub(super) fn parse(source: &str) -> Result<Value, String> {
+    parse_with_mode(source).map(|(value, _)| value)
+}
+pub(super) fn parse_with_mode(source: &str) -> Result<(Value, bool), String> {
     if let Ok(value) = serde_json::from_str(source) {
-        return Ok(value);
+        return Ok((value, false));
     }
     let normalized = normalize(source)?;
-    serde_json::from_str(&normalized).map_err(|error| {
-        format!("无法解析：{error}（兼容转换后的行列）；请检查原文引号、逗号和括号")
-    })
+    serde_json::from_str(&normalized)
+        .map(|value| (value, true))
+        .map_err(|error| {
+            format!("无法解析：{error}（兼容转换后的行列）；请检查原文引号、逗号和括号")
+        })
 }
 
 fn normalize(source: &str) -> Result<String, String> {

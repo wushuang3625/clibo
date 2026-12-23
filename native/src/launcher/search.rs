@@ -68,8 +68,9 @@ impl Row {
         }
     }
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Results {
+    pub external: Option<(PathBuf, String)>,
     pub rows: Vec<Row>,
     pub note: String,
 }
@@ -492,34 +493,8 @@ pub fn search_with_prefixes(
     }
     if mode == "file" && !query.is_empty() {
         if let Some(es) = &catalog.everything {
-            match everything(
-                es,
-                input
-                    .trim_start()
-                    .split_once(' ')
-                    .map(|(_, value)| value)
-                    .unwrap_or("")
-                    .trim(),
-            ) {
-                Ok(paths) => {
-                    for path in paths {
-                        result.rows.push(Row::entry(
-                            Entry {
-                                name: path
-                                    .file_name()
-                                    .unwrap_or(path.as_os_str())
-                                    .to_string_lossy()
-                                    .into_owned(),
-                                target: path.to_string_lossy().into_owned(),
-                            },
-                            Kind::File,
-                            "Everything",
-                            900,
-                            None,
-                        ));
-                    }
-                }
-                Err(error) => result.note = format!("{error}；已显示本地索引结果"),
+            if let Some((_, term)) = input.trim_start().split_once(' ') {
+                result.external = Some((es.clone(), term.trim().to_owned()));
             }
         }
     }
@@ -582,17 +557,7 @@ pub fn search_with_prefixes(
             }
         }
     }
-    result.rows.sort_by(|a, b| {
-        b.score
-            .cmp(&a.score)
-            .then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
-    });
-    let mut seen = HashSet::new();
-    result.rows.retain(|row| {
-        row.target()
-            .is_none_or(|target| seen.insert(target.to_lowercase()))
-    });
-    result.rows.truncate(80);
+    rank(&mut result);
     if result.rows.is_empty() && !raw.is_empty() && mode.is_empty() {
         result.rows.push(Row::entry(
             Entry {
@@ -604,6 +569,46 @@ pub fn search_with_prefixes(
             0,
             None,
         ));
+    }
+    result
+}
+fn rank(result: &mut Results) {
+    result.rows.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+    let mut seen = HashSet::new();
+    result.rows.retain(|row| {
+        row.target()
+            .is_none_or(|target| seen.insert(target.to_lowercase()))
+    });
+    result.rows.truncate(80);
+}
+pub fn supplement(mut result: Results) -> Results {
+    if let Some((es, term)) = result.external.take() {
+        match everything(&es, &term) {
+            Ok(paths) => {
+                for path in paths {
+                    result.rows.push(Row::entry(
+                        Entry {
+                            name: path
+                                .file_name()
+                                .unwrap_or(path.as_os_str())
+                                .to_string_lossy()
+                                .into_owned(),
+                            target: path.to_string_lossy().into_owned(),
+                        },
+                        Kind::File,
+                        "Everything",
+                        900,
+                        None,
+                    ));
+                }
+            }
+            Err(error) => result.note = format!("{error}；已显示本地索引结果"),
+        }
+        rank(&mut result);
     }
     result
 }
@@ -671,6 +676,30 @@ fn everything(exe: &Path, query: &str) -> Result<Vec<PathBuf>, String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn file_search_returns_local_before_external_failure() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog {
+            everything: Some(dir.path().join("missing.exe")),
+            items: vec![Indexed::new(
+                Entry {
+                    name: "Demo".into(),
+                    target: "C:/Demo".into(),
+                },
+                Kind::File,
+                "local",
+            )],
+            ..Default::default()
+        };
+        let local = search(&catalog, &[], &[], "file Demo");
+        assert_eq!(local.rows.len(), 1);
+        assert!(local.note.is_empty());
+        assert_eq!(local.external.as_ref().unwrap().1, "Demo");
+        let merged = supplement(local);
+        assert_eq!(merged.rows.len(), 1);
+        assert!(merged.note.contains("Everything"));
+    }
+    #[test]
     fn chinese_names_match_full_pinyin_and_initials() {
         assert_eq!(super::pinyin_keys("微信"), ("weixin".into(), "wx".into()));
         for query in ["weixin", "wx", "wei xin"] {
@@ -724,8 +753,10 @@ mod tests {
             ],
             ..Catalog::default()
         };
-        let mut prefixes = LauncherSearchPrefixes::default();
-        prefixes.apps = "a".into();
+        let prefixes = LauncherSearchPrefixes {
+            apps: "a".into(),
+            ..Default::default()
+        };
         let result = search_with_prefixes(&catalog, &[], &[], &prefixes, "a wx");
         assert_eq!(result.rows.len(), 1);
         assert_eq!(result.rows[0].kind, Kind::App);
@@ -802,7 +833,7 @@ mod tests {
             ],
             ..Catalog::default()
         };
-        let rows = search(&catalog, &[], &[second.target.clone()], "app ").rows;
+        let rows = search(&catalog, &[], std::slice::from_ref(&second.target), "app ").rows;
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].target(), Some(second.target.as_str()));
         assert!(search(&catalog, &[], &[], "file ").rows.is_empty());

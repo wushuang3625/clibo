@@ -35,7 +35,9 @@ pub fn apply_rounded_window_region(
         }
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
-        if width <= 0 || height <= 0 {
+        // eframe creates a tiny placeholder client area before applying the
+        // requested viewport size. Do not lock the native region to that size.
+        if width < 64 || height < 64 {
             return;
         }
         let radius = radius.min(width / 2).min(height / 2).max(0);

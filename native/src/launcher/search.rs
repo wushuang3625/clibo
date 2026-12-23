@@ -862,7 +862,11 @@ mod tests {
         assert_eq!(result.rows[0].custom, Some(0));
         assert!(search(&catalog, &[], &[], "bm editor").rows.is_empty());
         let result = search(&catalog, &[], &[], "sys shutdown");
-        assert_eq!(result.rows[0].action, Action::Builtin(Builtin::Shutdown));
+        if cfg!(windows) {
+            assert_eq!(result.rows[0].action, Action::Builtin(Builtin::Shutdown));
+        } else {
+            assert!(result.rows.is_empty());
+        }
         assert!(Builtin::Shutdown.requires_confirmation());
     }
     #[test]

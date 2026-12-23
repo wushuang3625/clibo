@@ -8,7 +8,8 @@ use std::{
     time::Duration,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM},
+    Foundation::{CloseHandle, HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn},
     System::{DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, Threading::*},
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
@@ -17,6 +18,45 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 static NOTIFY: OnceLock<SyncSender<()>> = OnceLock::new();
+
+/// Clip the transparent frameless window to the same rounded rectangle that
+/// egui paints. Without a native region, Windows composites the transparent
+/// pixels outside the egui background as black corner wedges.
+pub fn apply_rounded_window_region(
+    hwnd: usize,
+    radius: i32,
+    applied: &mut Option<(i32, i32, i32)>,
+) {
+    let hwnd = hwnd as HWND;
+    unsafe {
+        let mut rect = RECT::default();
+        if GetClientRect(hwnd, &mut rect) == 0 {
+            return;
+        }
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let radius = radius.min(width / 2).min(height / 2).max(0);
+        let key = (width, height, radius);
+        if *applied == Some(key) {
+            return;
+        }
+
+        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2);
+        if region.is_null() {
+            return;
+        }
+        if SetWindowRgn(hwnd, region, 1) != 0 {
+            // The system owns the region after SetWindowRgn succeeds.
+            *applied = Some(key);
+        } else {
+            DeleteObject(region as HGDIOBJ);
+        }
+    }
+}
+
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if msg == WM_CLIPBOARDUPDATE {
         if let Some(tx) = NOTIFY.get() {

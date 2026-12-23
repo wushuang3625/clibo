@@ -258,6 +258,8 @@ pub struct App {
     history_top: bool,
     target: usize,
     owner: usize,
+    #[cfg(windows)]
+    window_region: Option<(i32, i32, i32)>,
     pinned: bool,
     was_focused: bool,
     settings_open: bool,
@@ -601,6 +603,8 @@ pub fn run() -> Result<(), String> {
                 history_top: false,
                 target,
                 owner: 0,
+                #[cfg(windows)]
+                window_region: None,
                 pinned: std::env::args().any(|a| a == "--pinned" || a == "--smoke"),
                 was_focused: false,
                 #[cfg(windows)]
@@ -3106,6 +3110,7 @@ impl eframe::App for App {
                 let owner = h.hwnd.get() as usize;
                 if self.owner != owner {
                     self.owner = owner;
+                    self.window_region = None;
                     if let Err(error) =
                         keyboard_feedback::install(owner, self.settings.keyboard_feedback)
                     {
@@ -3113,6 +3118,15 @@ impl eframe::App for App {
                     }
                 }
             }
+        }
+        #[cfg(windows)]
+        if self.owner != 0 {
+            let radius = (f32::from(APP_CORNER_RADIUS) * ctx.pixels_per_point()).round() as i32;
+            platform::apply_rounded_window_region(
+                self.owner,
+                radius,
+                &mut self.window_region,
+            );
         }
         #[cfg(target_os = "macos")]
         {

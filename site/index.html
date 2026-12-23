@@ -28,7 +28,7 @@
       <a class="brand" href="#top" aria-label="Clibo">
         <img class="brand-icon" src="assets/clibo.png" alt="Clibo" width="28" height="28">
         <span class="brand-name">Clibo</span>
-        <span class="brand-version" id="nav-version">v0.6.1</span>
+        <span class="brand-version" id="nav-version">v0.6.2</span>
       </a>
 
       <nav class="main-nav" aria-label="主导航" data-i18n-aria="nav.aria">
@@ -104,7 +104,7 @@
           </p>
 
           <div class="hero-actions">
-            <a class="btn btn-primary" id="hero-download-btn" href="https://github.com/wushuang3625/clibo/releases/download/v0.6.1/Clibo-0.6.1-windows-x64.zip" target="_blank" rel="noopener noreferrer">
+            <a class="btn btn-primary" id="hero-download-btn" href="https://github.com/wushuang3625/clibo/releases/download/v0.6.2/Clibo-0.6.2-windows-x64.zip" target="_blank" rel="noopener noreferrer">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 3v12"></path>
                 <path d="m7 10 5 5 5-5"></path>
@@ -123,7 +123,7 @@
           </div>
 
           <div class="hero-meta">
-            <span id="hero-release-meta">v0.6.1 · 4.5 MB ZIP · 解压即运行 Clibo.exe</span>
+            <span id="hero-release-meta">v0.6.2 · 5.3 MB ZIP · 解压即运行 Clibo.exe</span>
             <span class="meta-sep" aria-hidden="true">·</span>
             <a href="#download" data-i18n="hero.checksum">SHA256 校验</a>
             <span class="meta-sep" aria-hidden="true">·</span>
@@ -185,7 +185,7 @@
     <section class="metrics-band" aria-label="核心指标" data-i18n-aria="metrics.aria">
       <div class="container metrics-grid">
         <div class="metric-card">
-          <strong id="metric-size">4.5 MB</strong>
+          <strong id="metric-size">5.3 MB</strong>
           <span data-i18n="metrics.size">Windows 便携版压缩包，解压即用</span>
         </div>
         <div class="metric-card">
@@ -485,28 +485,28 @@
             <div class="download-top">
               <div>
                 <div class="download-badge" id="dl-badge" data-i18n="download.latestBadge">最新正式版</div>
-                <h3 id="dl-title">Clibo 0.6.1</h3>
-                <p id="dl-meta">Windows x64 便携版 · 2026-10-09 · 4.5 MB</p>
+                <h3 id="dl-title">Clibo 0.6.2</h3>
+                <p id="dl-meta">Windows x64 便携版 · 2026-12-23 · 5.3 MB</p>
               </div>
               <img class="download-logo" src="assets/clibo.png" alt="Clibo" width="52" height="52">
             </div>
 
             <div class="download-actions">
-              <a class="btn btn-primary btn-lg" id="dl-zip-link" href="https://github.com/wushuang3625/clibo/releases/download/v0.6.1/Clibo-0.6.1-windows-x64.zip" target="_blank" rel="noopener noreferrer">
+              <a class="btn btn-primary btn-lg" id="dl-zip-link" href="https://github.com/wushuang3625/clibo/releases/download/v0.6.2/Clibo-0.6.2-windows-x64.zip" target="_blank" rel="noopener noreferrer">
                 <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 3v12"></path>
                   <path d="m7 10 5 5 5-5"></path>
                   <path d="M4 20h16"></path>
                 </svg>
-                <span id="dl-zip-label">下载 Clibo-0.6.1-windows-x64.zip</span>
+                <span id="dl-zip-label">下载 Clibo-0.6.2-windows-x64.zip</span>
               </a>
-              <a class="btn btn-secondary" id="dl-sha-link" href="https://github.com/wushuang3625/clibo/releases/download/v0.6.1/Clibo-0.6.1-windows-x64.zip.sha256" target="_blank" rel="noopener noreferrer" data-i18n="download.shaFile">下载 .sha256 文件</a>
+              <a class="btn btn-secondary" id="dl-sha-link" href="https://github.com/wushuang3625/clibo/releases/download/v0.6.2/Clibo-0.6.2-windows-x64.zip.sha256" target="_blank" rel="noopener noreferrer" data-i18n="download.shaFile">下载 .sha256 文件</a>
             </div>
 
             <div class="sha-box">
               <span class="sha-label">SHA256</span>
-              <code id="dl-sha-value">054cfc68ded5db080c017ee6fab85a1ef012d026b344a779b2291bef1c5b2218</code>
-              <button type="button" class="copy-btn" id="dl-sha-copy" data-copy="054cfc68ded5db080c017ee6fab85a1ef012d026b344a779b2291bef1c5b2218" data-i18n="btn.copy">复制</button>
+              <code id="dl-sha-value">4e92f43ac62e8da3f1ddb9ac86c3d91bf09049c8b803ab30eb81690496cd1709</code>
+              <button type="button" class="copy-btn" id="dl-sha-copy" data-copy="4e92f43ac62e8da3f1ddb9ac86c3d91bf09049c8b803ab30eb81690496cd1709" data-i18n="btn.copy">复制</button>
             </div>
 
             <div class="quickstart-steps">
@@ -562,12 +562,13 @@ cargo build --release --locked --manifest-path native/Cargo.toml</code></pre>
         </div>
 
         <ol class="timeline reveal">
-          <li class="timeline-item is-preview">
-            <div class="timeline-dot" aria-hidden="true"></div>
+          <li class="timeline-item">
+            <div class="timeline-dot is-latest" aria-hidden="true"></div>
             <div class="timeline-content">
               <div class="timeline-head">
-                <span class="release-tag is-preview">v0.6.2</span>
-                <span class="preview-pill" data-i18n="rel.previewLabel">源码预览 · 尚未发布</span>
+                <a class="release-tag" href="https://github.com/wushuang3625/clibo/releases/tag/v0.6.2" target="_blank" rel="noopener noreferrer">v0.6.2</a>
+                <time datetime="2026-12-23">2026-12-23</time>
+                <span class="latest-pill" data-i18n="rel.latestLabel">当前发布</span>
               </div>
               <h3 data-i18n="rel.v062Title">批量工具、高级筛选、OCR 与自动备份</h3>
               <p data-i18n="rel.v062Desc">支持 Ctrl/Shift 多选批量操作与 Alt+1~9 快捷粘贴、来源/日期/大小/正则筛选、文件路径列表记录、图片导出与按需 Windows OCR、文本/JSON 差异对比与 SQL 格式化、常用短语模板、暂停采集与可选定时自动备份。</p>
@@ -575,12 +576,11 @@ cargo build --release --locked --manifest-path native/Cargo.toml</code></pre>
           </li>
 
           <li class="timeline-item">
-            <div class="timeline-dot is-latest" aria-hidden="true"></div>
+            <div class="timeline-dot" aria-hidden="true"></div>
             <div class="timeline-content">
               <div class="timeline-head">
                 <a class="release-tag" href="https://github.com/wushuang3625/clibo/releases/tag/v0.6.1" target="_blank" rel="noopener noreferrer">v0.6.1</a>
                 <time datetime="2026-10-09">2026-10-09</time>
-                <span class="latest-pill" data-i18n="rel.latestLabel">当前发布</span>
               </div>
               <h3 data-i18n="rel.v061Title">计算器数字格式增强与便携打包文档</h3>
               <p data-i18n="rel.v061Desc">计算器支持识别 8,007.00、1.2e-3 等千分位与科学计数法数值，并拒绝错误分组；补充 Windows 便携版导出与打包 ZIP 说明。</p>

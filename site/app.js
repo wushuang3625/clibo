@@ -2,14 +2,14 @@
   'use strict';
 
   const DEFAULT_RELEASE = {
-    version: '0.6.1',
-    tag: 'v0.6.1',
-    date: '2026-10-09',
-    sizeBytes: 4493564,
-    zipName: 'Clibo-0.6.1-windows-x64.zip',
-    zipUrl: 'https://github.com/wushuang3625/clibo/releases/download/v0.6.1/Clibo-0.6.1-windows-x64.zip',
-    shaUrl: 'https://github.com/wushuang3625/clibo/releases/download/v0.6.1/Clibo-0.6.1-windows-x64.zip.sha256',
-    sha256: '054cfc68ded5db080c017ee6fab85a1ef012d026b344a779b2291bef1c5b2218'
+    version: '0.6.2',
+    tag: 'v0.6.2',
+    date: '2026-12-23',
+    sizeBytes: 5340439,
+    zipName: 'Clibo-0.6.2-windows-x64.zip',
+    zipUrl: 'https://github.com/wushuang3625/clibo/releases/download/v0.6.2/Clibo-0.6.2-windows-x64.zip',
+    shaUrl: 'https://github.com/wushuang3625/clibo/releases/download/v0.6.2/Clibo-0.6.2-windows-x64.zip.sha256',
+    sha256: '4e92f43ac62e8da3f1ddb9ac86c3d91bf09049c8b803ab30eb81690496cd1709'
   };
 
   let releaseInfo = { ...DEFAULT_RELEASE };
@@ -419,7 +419,7 @@
     { kind: 'app', badge: 'WX', title: '微信 (WeChat)', sub: 'Start Menu · WeChat.exe', keywords: 'weixin wx wechat 微信', typeZh: '应用', typeEn: 'App' },
     { kind: 'app', badge: 'WT', title: 'Windows Terminal', sub: 'Microsoft Store · wt.exe', keywords: 'terminal pwsh powershell 终端', typeZh: '商店应用', typeEn: 'Store App' },
     { kind: 'file', badge: 'MD', title: 'Q4-release-report.md', sub: 'Documents\\notes\\Q4-release-report.md', keywords: 'report release doc 报告 文档', typeZh: '文件', typeEn: 'File' },
-    { kind: 'file', badge: 'ZIP', title: 'Clibo-0.6.1-windows-x64.zip', sub: 'Downloads\\Clibo-0.6.1-windows-x64.zip', keywords: 'clibo zip download 下载', typeZh: '文件', typeEn: 'File' },
+    { kind: 'file', badge: 'ZIP', title: 'Clibo-0.6.2-windows-x64.zip', sub: 'Downloads\\Clibo-0.6.2-windows-x64.zip', keywords: 'clibo zip download 下载', typeZh: '文件', typeEn: 'File' },
     { kind: 'file', badge: 'CSV', title: 'daily-metrics-report.csv', sub: 'Desktop\\daily-metrics-report.csv', keywords: 'report metrics csv 报表', typeZh: '文件', typeEn: 'File' },
     { kind: 'bm', badge: '★', title: 'Rust & egui Documentation', sub: 'Edge · docs.rs/egui/latest/egui/', keywords: 'rust egui docs gui 书签', typeZh: '书签', typeEn: 'Bookmark' },
     { kind: 'bm', badge: '★', title: 'Clibo GitHub Repository', sub: 'Chrome · github.com/wushuang3625/clibo', keywords: 'clibo github rust repo', typeZh: '书签', typeEn: 'Bookmark' },

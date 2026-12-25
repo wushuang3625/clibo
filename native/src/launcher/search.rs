@@ -572,10 +572,26 @@ pub fn search_with_prefixes(
     }
     result
 }
+fn row_priority(row: &Row) -> u8 {
+    match row.kind {
+        // Explicit calculator answers and direct path entries stay above general matches.
+        Kind::Calculator => 3,
+        Kind::File | Kind::Folder
+            if row.subtitle.starts_with("直接打开 · ") || row.subtitle.starts_with("路径 · ") =>
+        {
+            3
+        }
+        // Apps always rank ahead of general files, folders, bookmarks, web entries, tools, and system actions.
+        Kind::App => 2,
+        _ => 1,
+    }
+}
+
 fn rank(result: &mut Results) {
     result.rows.sort_by(|a, b| {
-        b.score
-            .cmp(&a.score)
+        row_priority(b)
+            .cmp(&row_priority(a))
+            .then_with(|| b.score.cmp(&a.score))
             .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
     });
     let mut seen = HashSet::new();
@@ -897,6 +913,73 @@ mod tests {
         assert_eq!(results.rows[0].action, Action::Builtin(Builtin::Timestamp));
         assert!(search(&catalog, &[], &[], "> 不存在").rows.is_empty());
     }
+    #[test]
+    fn apps_rank_first_over_recent_non_apps_web_files_and_bookmarks() {
+        let wechat = Entry {
+            name: "微信".into(),
+            target: "C:/Apps/WeChat.exe".into(),
+        };
+        let bookmark = Entry {
+            name: "wx".into(),
+            target: "https://example.com/wx".into(),
+        };
+        let file = Entry {
+            name: "wx.txt".into(),
+            target: "C:/Docs/wx.txt".into(),
+        };
+        let multi_word_file = Entry {
+            name: "foo bar".into(),
+            target: "C:/Docs/foo bar.txt".into(),
+        };
+        let partial_app = Entry {
+            name: "foo bar app".into(),
+            target: "C:/Apps/FooBar.exe".into(),
+        };
+        let custom_web = Entry {
+            name: "wx web".into(),
+            target: "https://custom.example/wx".into(),
+        };
+        let catalog = Catalog {
+            items: vec![
+                Indexed::new(bookmark.clone(), Kind::Bookmark, "Chrome"),
+                Indexed::new(file.clone(), Kind::File, "本地文件"),
+                Indexed::new(multi_word_file.clone(), Kind::File, "本地文件"),
+                Indexed::new(partial_app.clone(), Kind::App, "应用程序"),
+                Indexed::new(wechat.clone(), Kind::App, "应用程序"),
+            ],
+            ..Catalog::default()
+        };
+        let recent = vec![bookmark.target.clone(), file.target.clone()];
+
+        let empty = search(&catalog, &[custom_web.clone()], &recent, "");
+        assert_eq!(empty.rows[0].kind, Kind::App);
+        assert_eq!(empty.rows[1].kind, Kind::App);
+        assert!(
+            empty
+                .rows
+                .iter()
+                .position(|r| r.target() == Some(bookmark.target.as_str()))
+                .unwrap()
+                > empty
+                    .rows
+                    .iter()
+                    .position(|r| r.target() == Some(wechat.target.as_str()))
+                    .unwrap()
+        );
+
+        let wx = search(&catalog, &[custom_web], &recent, "wx");
+        assert_eq!(wx.rows[0].target(), Some(wechat.target.as_str()));
+        assert_eq!(wx.rows[0].kind, Kind::App);
+
+        let multi = search(&catalog, &[], &[], "foo bar");
+        assert_eq!(multi.rows[0].target(), Some(partial_app.target.as_str()));
+        assert_eq!(multi.rows[0].kind, Kind::App);
+
+        let calc = search(&catalog, &[], &[], "12*3");
+        assert_eq!(calc.rows[0].kind, Kind::Calculator);
+        assert_eq!(calc.rows[0].action, Action::Copy("36".into()));
+    }
+
     #[test]
     fn paths_with_spaces_return_actual_file() {
         let dir = tempfile::tempdir().unwrap();

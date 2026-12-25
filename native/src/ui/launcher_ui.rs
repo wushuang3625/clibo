@@ -148,14 +148,30 @@ pub(super) struct LauncherPage {
     work: Option<egui::Rect>,
     size: Option<Vec2>,
 }
+fn initial_active(args: &[String], has_data_dir: bool) -> bool {
+    let has = |flag| args.iter().any(|a| a == flag);
+    has("--launcher") || !(has_data_dir && (has("--smoke") || has("--demo")))
+}
+
+fn category_pills(prefixes: &crate::model::LauncherSearchPrefixes) -> [(&'static str, String); 5] {
+    [
+        ("应用", format!("{} ", prefixes.apps)),
+        ("全部", String::new()),
+        ("文件", format!("{} ", prefixes.files)),
+        ("书签", format!("{} ", prefixes.bookmarks)),
+        ("系统", format!("{} ", prefixes.system)),
+    ]
+}
+
 impl LauncherPage {
     pub(super) fn initial() -> Self {
+        let args: Vec<String> = std::env::args().collect();
+        let has_data_dir = std::env::var_os("CLIBO_DATA_DIR").is_some();
         let mut page = Self {
-            active: std::env::args().any(|a| a == "--launcher"),
+            active: initial_active(&args, has_data_dir),
             ..Self::default()
         };
-        if std::env::var_os("CLIBO_DATA_DIR").is_some() && std::env::args().any(|a| a == "--smoke")
-        {
+        if has_data_dir && args.iter().any(|a| a == "--smoke") {
             page.query = std::env::var("CLIBO_LAUNCHER_QUERY").unwrap_or_default();
         }
         page
@@ -745,13 +761,7 @@ impl App {
                     .hline(line.x_range(), line.top(), egui::Stroke::new(1., border));
                 ui.add_space(9.);
                 ui.horizontal(|ui| {
-                    for (label, prefix) in [
-                        ("全部", String::new()),
-                        ("应用", format!("{} ", prefixes.apps)),
-                        ("文件", format!("{} ", prefixes.files)),
-                        ("书签", format!("{} ", prefixes.bookmarks)),
-                        ("系统", format!("{} ", prefixes.system)),
-                    ] {
+                    for (label, prefix) in category_pills(&prefixes) {
                         let key = prefix.trim_end().to_lowercase();
                         let active = if key.is_empty() {
                             lower_query.is_empty()
@@ -1230,6 +1240,33 @@ mod tests {
             launcher_click_actions(Some("https://example.com"), egui::Modifiers::CTRL),
             (false, false)
         );
+    }
+
+    #[test]
+    fn default_start_opens_launcher_except_isolated_non_launcher_captures() {
+        let args = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(initial_active(&args(&["Clibo.exe"]), false));
+        assert!(initial_active(&args(&["Clibo.exe"]), true));
+        assert!(initial_active(&args(&["Clibo.exe", "--launcher"]), true));
+        assert!(initial_active(
+            &args(&["Clibo.exe", "--launcher", "--smoke"]),
+            true
+        ));
+        assert!(!initial_active(&args(&["Clibo.exe", "--smoke"]), true));
+        assert!(!initial_active(
+            &args(&["Clibo.exe", "--demo", "--calculator"]),
+            true
+        ));
+        assert!(initial_active(&args(&["Clibo.exe", "--smoke"]), false));
+    }
+
+    #[test]
+    fn app_category_pill_is_first_while_default_query_stays_all() {
+        let prefixes = crate::model::LauncherSearchPrefixes::default();
+        let pills = category_pills(&prefixes);
+        assert_eq!(pills[0], ("应用", "app ".into()));
+        assert_eq!(pills[1], ("全部", String::new()));
+        assert_eq!(LauncherPage::default().query, "");
     }
 
     #[test]
